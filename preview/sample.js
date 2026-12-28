@@ -22,12 +22,13 @@
     return {id:`demo-${index}`, type, content, started_at:start.toISOString(),
       ended_at:duration ? new Date(+start + duration*60000).toISOString() : null};
   });
-  window.euphoRecords = {
-    preview:true,
-    async browse({start,end,cursor}) {
+  window.eupho = Object.assign(new EventTarget(), {
+    ready() {},
+    async call(method, {start,end,cursor}) {
+      if (method !== 'browse') throw new Error('Unsupported preview method');
       const rows = items.filter(r => !start || (r.started_at >= start && r.started_at < end));
       const from = Number(cursor ?? 0), to = from + 6;
       return {items:rows.slice(from,to), next_cursor:to < rows.length ? String(to) : null};
     }
-  };
+  });
 })();
