@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 216" fill="none">
+ <defs>
+  <linearGradient id="lake" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#c4dcd0"/><stop offset="1" stop-color="#94beac"/></linearGradient>
+  <path id="pine" d="M0 0-4-1-2-5-6-4-3-11-5-10-2-17-3-16 0-26 3-16 2-17 5-10 3-11 6-4 2-5 4-1Z"/>
+  <g id="stand"><use href="#pine"/><use href="#pine" transform="translate(8 2) scale(.7)"/><use href="#pine" transform="translate(15 1) scale(1.3)"/></g>
+ </defs>
+ <circle cx="238" cy="67" r="28" fill="#f2aa72"/>
+ <path stroke="#618578" stroke-linecap="round" stroke-width="1.6" d="M108 51q6-1 9 4 1-6 8-8m12-13q7-1 10 4 2-6 9-7m-1 25q5-1 7 3 2-5 7-6"/>
+ <path fill="#d7e4d9" d="M0 66Q35 29 73 69T142 83L186 68Q202 64 240 80L279 88Q309 52 360 42V148H0Z"/>
+ <path fill="#adcbbd" d="M0 54Q64 89 104 88T206 112Q242 103 277 85L318 72 360 77V153H0Z"/>
+ <path fill="#81aa9b" d="M0 83Q46 108 94 105Q135 97 222 124L0 131ZM360 73Q322 78 302 97L243 115 197 123H360Z"/>
+ <path fill="url(#lake)" d="M0 122H360V216H0Z"/>
+ <path stroke="#fdf7df" stroke-width="2" stroke-linecap="round" opacity=".85" d="M220 126h37m-52 5h37m-12 6h40m-22 7h-37m15 8h39m-30 8h-18m19 9h31m-62 10h37m-56 15h85M90 145h39m21 33h26m-18-49h21"/>
+ <g fill="#578877"><use href="#stand" transform="translate(329 114) scale(1.55)"/><use href="#stand" transform="translate(305 123) scale(1.15)"/><use href="#stand" transform="translate(288 128) scale(.7)"/><path d="m360 101-37 9-40 16-20 4h97Z"/></g>
+ <g fill="#376d60"><use href="#stand" transform="translate(10 137) scale(2.3)"/><use href="#stand" transform="translate(57 141) scale(1.5)"/><use href="#stand" transform="translate(90 139) scale(.8)"/><path d="m0 112 71 18 45 8 54 5H0Z"/></g>
+ <g fill="#284f49"><path d="M0 148Q32 178 81 181T204 216H0ZM360 159Q334 179 293 194L255 216H360Z"/><use href="#stand" transform="translate(10 180) scale(2.5)"/><use href="#stand" transform="translate(63 189) scale(1.55)"/><use href="#stand" transform="translate(100 193) scale(.85)"/><use href="#stand" transform="translate(295 201) scale(1.05)"/><use href="#stand" transform="translate(327 185) scale(1.9)"/></g>
+</svg>
