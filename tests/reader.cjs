@@ -8,6 +8,62 @@ const url = file => pathToFileURL(resolve(__dirname, '..', file)).href;
 const preview = url('dist/Eupho-Records.html');
 const web = url('web/index.html');
 
+// Compare rendered colors, not token strings: OS preference and host can disagree.
+function contrast(fg, bg) {
+  const luminance = rgb => rgb.match(/\d+/g).reduce((sum, value, i) => {
+    const v = Number(value) / 255;
+    return sum + [0.2126, 0.7152, 0.0722][i] * (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+  }, 0);
+  const [a, b] = [luminance(fg), luminance(bg)].sort((x, y) => x - y);
+  return (b + .05) / (a + .05);
+}
+
+async function checkThemes(page) {
+  await page.setViewportSize({width:320,height:640});
+  await page.goto(preview);
+  const offlineColor = () => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+  await page.emulateMedia({colorScheme:'light'});
+  const light = await offlineColor();
+  await page.emulateMedia({colorScheme:'dark'});
+  assert.notEqual(await offlineColor(), light);
+  await page.getByRole('button',{name:'展开全文'}).first().click();
+  const baseline = {};
+  for (const system of ['dark', 'light']) {
+    await page.emulateMedia({colorScheme:system});
+    for (const host of ['light', 'dark']) {
+      const result = await page.evaluate(scheme => {
+        const root = document.documentElement;
+        const dark = scheme === 'dark';
+        root.style.colorScheme = scheme;
+        root.style.setProperty('--eupho-color-background', dark ? '#19211f' : '#f6f7f4');
+        root.style.setProperty('--eupho-color-text', dark ? '#e8efe9' : '#1f2c35');
+        root.style.setProperty('--eupho-font-size-body', '26px');
+        window.eupho.dispatchEvent(new Event('themechange'));
+        const style = selector => getComputedStyle(document.querySelector(selector));
+        return {
+          bg:getComputedStyle(root).backgroundColor,
+          labels:['ambient','note','location'].map(type => style(`.${type} strong`).color),
+          sizes:['h2 small','.time','.time small'].map(s => parseFloat(style(s).fontSize)),
+          width:root.scrollWidth
+        };
+      }, host);
+      const ratios = result.labels.map(c => contrast(c, result.bg));
+      assert.ok(ratios.every(x => x >= 4.5), `${system}/${host} contrast: ${ratios}`);
+      assert.ok(result.sizes.every(x => x >= 20), `26px body: ${result.sizes}`);
+      assert.equal(result.width, 320);
+      assert.equal(await page.locator('article button[aria-expanded=true]').count(), 1);
+      baseline[host] ??= result.labels;
+      assert.deepEqual(result.labels, baseline[host]);
+    }
+  }
+  await page.setViewportSize({width:1024,height:768});
+  for (const selector of ['.time','.time small','h2 small','#days span','#days button']) {
+    const size = await page.locator(selector).first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    assert.ok(size >= 19, `${selector} did not scale: ${size}`);
+  }
+  console.log('OK: OS × host theme, label contrast, large weekday and times on phone and desktop');
+}
+
 async function run(browser) {
   const errors = [];
   async function open(timezoneId = 'Asia/Shanghai') {
@@ -48,6 +104,7 @@ async function run(browser) {
     assert.equal(await count(), 6);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
+  await checkThemes(page);
   await page.goto(web);
   assert.match(await page.innerText('#status'), /请在 Eupho/);
   assert.equal(await page.locator('article').count(), 0);
