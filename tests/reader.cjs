@@ -76,10 +76,17 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
     `], {input:JSON.stringify(args),cwd:resolve(__dirname,'..'),encoding:'utf8'}));
   });
   await p.addInitScript(() => {
-    window.euphoRecords = {
-      browse(args) { return window.readPage(args); },
-      onInvalidate(handler) { window.resetApp = handler; }
-    };
+    window.readyCount = 0;
+    window.browse = window.readPage;
+    window.eupho = Object.assign(new EventTarget(), {
+      ready() { window.readyCount++; },
+      call(method, args) {
+        if (method !== 'browse' || arguments.length !== 2 || window.readyCount !== 1) {
+          throw new Error('Unexpected Bridge call');
+        }
+        return window.browse(args);
+      }
+    });
   });
   await p.goto(web);
   await p.waitForSelector('article');
@@ -97,31 +104,61 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
   console.log('OK: WebView → business method → simulated Core, DST, unknown type, plain text, duplicate ID');
 
   await p.evaluate(() => {
-    window.euphoRecords.browse = () => new Promise(resolve => { window.late = resolve; });
+    window.browse = () => new Promise(resolve => { window.late = resolve; });
     document.getElementById('all').click();
-    window.euphoRecords.browse = () => ({items:[],next_cursor:null});
+    window.browse = () => ({items:[],next_cursor:null});
     document.getElementById('today').click();
     window.late({items:[{id:'x',content:'old',type:'note',started_at:new Date().toISOString(),ended_at:null}],next_cursor:null});
   });
   assert.equal(await p.innerText('#status'), '这一天没有记录');
   assert.equal(await p.locator('article').count(),0);
-  await p.evaluate(() => { window.euphoRecords.browse = () => ({}); });
+  await p.evaluate(() => { window.browse = () => ({}); });
   await p.click('#all');
   assert.equal(await p.innerText('#more'),'重试');
-  await p.evaluate(() => { window.euphoRecords.browse = window.readPage; });
+  await p.evaluate(() => { window.browse = window.readPage; });
   await p.click('#more');
   await p.waitForSelector('article');
-  await p.evaluate(() => { window.euphoRecords.browse = () => Promise.reject({code:'permission-denied'}); });
+  await p.evaluate(() => { window.browse = () => Promise.reject({code:'permission-denied'}); });
   await p.click('#more');
   assert.equal(await p.locator('article').count(),0);
   assert.match(await p.innerText('#status'), /读取权限/);
-  await p.evaluate(() => { window.euphoRecords.browse = window.readPage; });
+  await p.evaluate(() => { window.browse = window.readPage; });
   await p.click('#refresh');
   await p.waitForSelector('article');
-  await p.evaluate(() => window.resetApp());
+  // Host theme may differ from the browser color scheme. Do not reload.
+  await p.setViewportSize({width:320,height:640});
+  await p.evaluate(() => {
+    const root = document.documentElement.style;
+    root.setProperty('--eupho-color-background', '#010203');
+    root.setProperty('--eupho-color-text', '#eeeeee');
+    root.setProperty('--eupho-font-size-body', '24px');
+    window.eupho.dispatchEvent(new Event('themechange'));
+  });
+  assert.deepEqual(await p.evaluate(() => [
+    window.readyCount, getComputedStyle(document.documentElement).backgroundColor,
+    getComputedStyle(document.querySelector('article p')).fontSize, document.documentElement.scrollWidth
+  ]), [1, 'rgb(1, 2, 3)', '24px', 320]);
+  const before = calls.length;
+  await p.evaluate(() => {
+    window.browse = () => new Promise(resolve => { window.late = resolve; });
+    document.getElementById('more').click();
+    window.eupho.dispatchEvent(new Event('permissionchange'));
+  });
+  assert.equal(await p.locator('article').count(),0);
+  assert.equal(await p.isVisible('#more'),false);
+  await p.evaluate(() => {
+    window.late({items:[{id:'x',content:'stale',type:'note',started_at:new Date().toISOString(),ended_at:null}],next_cursor:null});
+    window.browse = window.readPage;
+  });
+  assert.equal(await p.locator('article').count(),0);
+  assert.match(await p.innerText('#status'), /请刷新/);
+  assert.equal(calls.length,before);
+  await p.click('#refresh');
+  await p.waitForSelector('article');
+  await p.evaluate(() => window.eupho.dispatchEvent(new Event('beforeclose')));
   assert.equal(await p.locator('article').count(),0);
   assert.deepEqual(errors,[]);
-  console.log('OK: stale reply, malformed page, retry, permission denial, invalidation, no network');
+  console.log('OK: stale reply, malformed page, retry, permission denial, revocation during paging, beforeclose, theme, no network');
 }
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM});

@@ -12,8 +12,7 @@
   const clock = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const weekday = '日一二三四五六';
   const dateLabel = d => (d.getFullYear() === new Date().getFullYear() ? '' : `${d.getFullYear()}年`) + `${d.getMonth()+1}月${d.getDate()}日`;
-  const bridge = window.euphoRecords;
-  $('demo').hidden = bridge?.preview !== true;
+  const bridge = window.eupho;
   let selected = '', month = new Date(), generation = 0, cursor = null;
   let lastDay = '', filter = {};
   const seen = new Set(), cursors = new Set();
@@ -151,9 +150,9 @@
     $('refresh').disabled = true;
     let timer;
     try {
-      if (!bridge?.browse) throw {code:'no-bridge'};
+      if (!bridge?.call || !bridge.addEventListener || !bridge.ready) throw {code:'no-bridge'};
       const page = await Promise.race([
-        bridge.browse(cursor ? {...filter,cursor} : {...filter}),
+        bridge.call('browse', cursor ? {...filter,cursor} : {...filter}),
         new Promise((_,reject) => { timer = setTimeout(reject,12000); })
       ]);
       if (current !== generation) return;
@@ -181,7 +180,8 @@
       if (current !== generation) return;
       if (error?.code === 'no-bridge') {
         status.textContent = '请在 Eupho 中打开记录应用';
-      } else if (['permission-denied','unauthorized','invalidated'].includes(error?.code)) {
+      } else if (['permission-denied','unauthorized','invalidated','module-disabled',
+                  'app-revision-mismatch','method-not-exported'].includes(error?.code)) {
         invalidate();
         status.textContent = '无法访问记录，请检查登录状态与读取权限';
       } else {
@@ -201,7 +201,10 @@
     $('refresh').disabled = false;
     $('status').textContent = '页面已暂停，请刷新记录';
   }
-  bridge?.onInvalidate?.(invalidate);
-  window.addEventListener('pagehide',invalidate);
-  select('');
+  // A permission change is a signal to discard, never a grant or a retry.
+  bridge?.addEventListener?.('permissionchange', invalidate);
+  bridge?.addEventListener?.('beforeclose', invalidate);
+  window.addEventListener('pagehide', invalidate);
+  bridge?.ready?.();
+  if (!generation) select('');
 })();
