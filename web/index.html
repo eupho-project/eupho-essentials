@@ -20,8 +20,25 @@
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
       <input id="date" type="date" aria-label="选择日期" min="0001-01-01" max="9999-12-31">
     </label>
+    <button id="categories" aria-haspopup="dialog" aria-controls="category-panel">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8Z"/></svg>
+      <span id="category-label">类别</span>
+    </button>
+    <button id="clear-types" hidden>清除筛选</button>
     <button id="base" aria-pressed="false">显示基础记录</button>
   </nav>
+  <dialog id="category-panel" aria-labelledby="category-title">
+    <div class="panel-title">
+      <b id="category-title">筛选类别</b>
+      <button id="cancel-types" aria-label="取消筛选更改"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <p id="category-hint">可多选，只显示所选类别的记录。</p>
+    <div id="choices" role="group" aria-labelledby="category-title"></div>
+    <div class="panel-actions">
+      <button id="reset-types">清空选择</button>
+      <button id="apply-types">应用</button>
+    </div>
+  </dialog>
   <main aria-label="记录列表">
     <div id="feed"></div>
     <footer>

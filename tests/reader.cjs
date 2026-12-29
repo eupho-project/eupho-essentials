@@ -127,6 +127,64 @@ async function checkScrolling(page) {
   console.log('OK: near-bottom prefetch, no duplicate reads, retry same cursor, resize and date scope');
 }
 
+async function checkFilters(page) {
+  await page.addInitScript(() => {
+    const row = (i,type) => ({id:String(i),type,content:`第 ${i} 条`,
+      started_at:'2026-03-08T14:00:00Z',ended_at:null});
+    window.queries = [];
+    window.eupho = Object.assign(new EventTarget(), {
+      ready() {},
+      call(method,args) {
+        window.queries.push(args);
+        if (!args.types) return {items:[row(0,'new_type')],next_cursor:null};
+        if (args.types.includes('note')) return new Promise(resolve => {
+          window.finishOld = () => resolve({items:[row(99,'note')],next_cursor:null});
+        });
+        if (args.cursor) return {items:[row(101,'location')],next_cursor:null};
+        const items = Array.from({length:100},(_,i) => row(i+1,i%2 ? 'speech' : 'location'));
+        return {items,next_cursor:'next'};
+      }
+    });
+  });
+  await page.setViewportSize({width:390,height:700});
+  await page.goto(web);
+  await page.fill('#date','2026-03-08');
+  await page.getByText('第 0 条').waitFor();
+  await page.click('#categories');
+  await page.getByLabel('new_type').waitFor();
+  await page.getByLabel('语音转写').check();
+  await page.getByLabel('位置',{exact:true}).check();
+  await page.click('#apply-types');
+  await page.getByText('第 100 条').waitFor();
+  assert.equal(await page.locator('article').count(),100);
+  assert.equal(await page.isVisible('#base'),false);
+  await page.locator('main').evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await page.getByText('第 101 条').waitFor();
+  assert.equal(await page.locator('article').count(),101);
+  const [,day,first,next] = await page.evaluate(() => window.queries);
+  assert.ok(day.start && day.end);
+  assert.deepEqual(first,{...day,types:['speech','location']});
+  assert.deepEqual(next,{...first,cursor:'next'});
+  await page.click('#categories');
+  await page.click('#reset-types');
+  await page.getByLabel('随记').check();
+  await page.click('#apply-types');
+  assert.deepEqual(await page.evaluate(() => window.queries.at(-1)),{...day,types:['note']});
+  await page.click('#clear-types');
+  await page.getByText('第 0 条').waitFor();
+  await page.evaluate(() => window.finishOld());
+  assert.deepEqual(await page.evaluate(() => window.queries.at(-1)),day);
+  assert.equal(await page.locator('article.note').count(),0);
+  await page.click('#categories');
+  await page.getByLabel('new_type').check();
+  await page.evaluate(() => window.eupho.dispatchEvent(new Event('permissionchange')));
+  assert.equal(await page.isVisible('dialog'),false);
+  await page.click('#categories');
+  assert.equal(await page.getByLabel('new_type').count(),0);
+  await page.close();
+  console.log('OK: 100+1, type union with dates and cursor, stale response, discovered type cleared');
+}
+
 async function run(browser) {
   const errors = [];
   async function open(timezoneId = 'Asia/Shanghai') {
@@ -137,6 +195,7 @@ async function run(browser) {
     return p;
   }
   await checkScrolling(await open());
+  await checkFilters(await open());
   const page = await open();
   for (const [width, height] of [[1280,870],[390,844],[320,640]]) {
     await page.setViewportSize({width,height});
@@ -190,7 +249,30 @@ async function run(browser) {
     assert.equal(await page.innerText('#status'), '这一天没有记录');
     await page.click('#all');
     await page.click('#refresh');
-    assert.ok(await count() >= 8);
+    assert.equal(await count(),12);
+    await page.click('#categories');
+    await page.getByLabel('语音转写').check();
+    await page.getByLabel('位置',{exact:true}).check();
+    await page.click('#apply-types');
+    assert.equal(await count(),7);
+    assert.equal(await page.locator('article:not(.speech):not(.location)').count(),0);
+    await page.click('#today');
+    assert.equal(await count(),3);
+    await page.click('#categories');
+    await page.click('#reset-types');
+    await page.keyboard.press('Escape');
+    assert.equal(await count(),3);
+    await page.click('#categories');
+    await page.click('#reset-types');
+    await page.getByLabel('基础记录',{exact:true}).check();
+    await page.click('#apply-types');
+    assert.equal(await count(),1);
+    assert.equal(await page.locator('article.base').count(),1);
+    await page.fill('#date','2000-01-01');
+    assert.equal(await page.innerText('#status'),'没有符合所选类别的记录');
+    await page.click('#clear-types');
+    assert.equal(await page.innerText('#picked'),'2000年1月1日');
+    assert.equal(await page.isVisible('#base'),true);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
   await checkThemes(page);
@@ -211,8 +293,8 @@ from records import browse
 async def read(**kwargs):
     assert kwargs['method'] == 'read_records'
     q = kwargs['arguments']['filter']
-    assert q['time_match'] == 'starts_in'
-    row = dict(id='1',type='new.type',started_at='2026-03-08T14:00:00Z',ended_at=None,
+    assert q['time_match'] == 'starts_in' and q['limit'] == 100 and q['exclude_type'] == ['base']
+    row = dict(id='1',type='new_type',started_at='2026-03-08T14:00:00Z',ended_at=None,
                content='<img src=x>真实文本',data={'not': 'shown'})
     if 'cursor' in q:
         assert q['cursor'] == 'page-two'
