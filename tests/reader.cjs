@@ -42,11 +42,19 @@ async function checkThemes(page) {
         const style = selector => getComputedStyle(document.querySelector(selector));
         return {
           bg:getComputedStyle(root).backgroundColor,
+          contour:(() => {
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.fillStyle = style('.tides path').stroke;
+            ctx.fillRect(0,0,1,1);
+            return Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3).join(',');
+          })(),
           labels:['ambient','note','location'].map(type => style(`.${type} strong`).color),
           sizes:['h2 small','.time','.time small'].map(s => parseFloat(style(s).fontSize)),
           width:root.scrollWidth
         };
       }, host);
+      const relief = contrast(result.contour, result.bg);
+      assert.ok(relief > 1 && relief < 1.5, `${system}/${host} background contrast: ${relief}`);
       const ratios = result.labels.map(c => contrast(c, result.bg));
       assert.ok(ratios.every(x => x >= 4.5), `${system}/${host} contrast: ${ratios}`);
       assert.ok(result.sizes.every(x => x >= 20), `26px body: ${result.sizes}`);
@@ -56,12 +64,27 @@ async function checkThemes(page) {
       assert.deepEqual(result.labels, baseline[host]);
     }
   }
+  for (const width of [320,390,721,800,1024,1280]) {
+    await page.setViewportSize({width,height:768});
+    const bounds = await page.evaluate(() => {
+      const main = document.querySelector('main');
+      return [main.scrollWidth - main.clientWidth, document.body.scrollWidth - innerWidth,
+        Math.min(...Array.from(document.querySelectorAll('.entry p'), el => el.clientWidth))];
+    });
+    assert.deepEqual(bounds.slice(0,2),[0,0],`horizontal overflow: ${width}`);
+    assert.ok(bounds[2] >= 180,`narrow body: ${bounds[2]}px @${width}`);
+  }
   await page.setViewportSize({width:1024,height:768});
   for (const selector of ['.time','.time small','h2 small','#picked','#category-label']) {
     const size = await page.locator(selector).first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
     assert.ok(size >= 19, `${selector} did not scale: ${size}`);
   }
-  console.log('OK: OS × host theme, label contrast, large weekday and times on phone and desktop');
+  assert.equal(await page.locator('.tides').getAttribute('aria-hidden'),'true');
+  assert.equal(await page.locator('.tides').evaluate(el => getComputedStyle(el).pointerEvents),'none');
+  await page.emulateMedia({forcedColors:'active'});
+  assert.equal(await page.isVisible('.tides'),false);
+  await page.emulateMedia({forcedColors:'none'});
+  console.log('OK: OS × host theme, label and background contrast, forced colors, large weekday and times');
 }
 
 async function checkScrolling(page) {
@@ -172,6 +195,12 @@ async function checkFilters(page) {
   await page.locator('main').evaluate(el => { el.scrollTop = el.scrollHeight; });
   await page.getByText('第 101 条').waitFor();
   assert.equal(await page.locator('article').count(),101);
+  assert.equal(await page.locator('h3').count(),1);
+  assert.match(await page.innerText('.caption'),/101 条/);
+  assert.equal(await page.locator('.score svg path.compact').count(),2);
+  assert.equal(await page.locator('.track path').count(),101);
+  assert.equal(await page.locator('.time b').first().innerText(),':00');
+  assert.match(await page.locator('.time').first().getAttribute('aria-label'),/22:00:00/);
   const [,day,first,next] = await page.evaluate(() => window.queries);
   assert.ok(day.start && day.end);
   assert.deepEqual(first,{...day,types:['location','speech']});
@@ -262,20 +291,26 @@ async function run(browser) {
     const expand = page.getByRole('button',{name:'展开全文'}).first();
     await expand.waitFor();
     assert.equal(await page.locator('aside, h1, header, .brand, .scene').count(), 0);
+    assert.equal(await page.locator('h2 .score').count(), 4);
+    assert.ok(await page.locator('h2').first().getAttribute('aria-label'));
+    assert.equal(await page.locator('.time b').first().innerText(),':00');
     const layout = await page.evaluate(() => {
       const rect = sel => document.querySelector(sel).getBoundingClientRect();
       return {
-        type:rect('article strong'), time:rect('article time'), text:rect('article p'),
+        type:rect('article strong'), time:rect('article time b'), text:rect('article p'),
+        duration:rect('article small'), stamp:rect('h3'),
         row:rect('.location'), long:rect('.note p').height,
         line:parseFloat(getComputedStyle(document.querySelector('.note p')).lineHeight),
       };
     });
     assert.ok(Math.abs(layout.long - layout.line * 2) < 2);
     if (width > 720) {
-      assert.ok(layout.time.right <= layout.type.left && layout.type.right <= layout.text.left);
+      assert.ok(layout.stamp.right <= layout.time.left);
+      assert.ok(layout.time.right <= layout.duration.left && layout.duration.right <= layout.type.left);
+      assert.ok(layout.type.right <= layout.text.left);
       assert.ok(layout.row.height <= 50, `row too tall: ${layout.row.height}`);
     } else {
-      assert.ok(layout.type.right <= layout.time.left && layout.text.top >= layout.type.bottom);
+      assert.ok(layout.time.right <= layout.type.left && layout.text.top >= layout.type.bottom);
     }
     if (process.env.CAPTURE && width !== 320) {
       await page.screenshot({path:`dist/reader-${width}.png`});
@@ -304,6 +339,8 @@ async function run(browser) {
     await toggle.click();
     assert.equal(await toggle.innerText(),'清空');
     assert.equal(await page.locator('#choices :checked').count(),5);
+    assert.ok(await page.locator('dialog,button,input,label,section,h2,article').evaluateAll(els =>
+      els.every(el => getComputedStyle(el).borderRadius === '0px')));
     assert.ok(await page.locator('#choices label').evaluateAll(labels => labels.every(label => {
       const style = getComputedStyle(label);
       return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderRadius === '0px';

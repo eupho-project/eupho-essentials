@@ -12,10 +12,16 @@
   const clock = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const weekday = '日一二三四五六';
   const dateLabel = d => (d.getFullYear() === new Date().getFullYear() ? '' : `${d.getFullYear()}年`) + `${d.getMonth()+1}月${d.getDate()}日`;
+  // Two static fans of contour lines, independent of record contents and scrolling.
+  const contours = f => Array.from({length: 44}, (_, i) => f(i / 43)).join('');
+  $('ebb').setAttribute('d', contours(t =>
+    `M${-230+520*t} 1040C${-280+490*t} ${690+80*t} ${325-220*t} ${760-360*t} ${-48+72*t} ${535-230*t}S-290 0 -240 -60`));
+  $('flow').setAttribute('d', contours(t =>
+    `M${960+640*t} -70C${1510+270*t} ${150-220*t} ${1070+180*t} ${330+200*t} ${1350+250*t} ${470+240*t}S1580 890 1500 1040`));
   const bridge = window.eupho;
   const main = document.querySelector('main');
   let selected = '', generation = 0, cursor = null;
-  let lastDay = '', filter = {}, hidden = 0;
+  let day, filter = {}, hidden = 0;
   const seen = new Set(), cursors = new Set();
   let selectedTypes = [];
 
@@ -48,10 +54,10 @@
 
   // Presentation only: filter choices come exclusively from Core's account catalog.
   const typeDisplay = new Map([
-    ['speech', ['语音转写','M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4']],
-    ['ambient', ['环境声音','M4 11v2m4-5v8m4-12v16m4-12v8m4-5v2']],
-    ['location', ['位置','M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Zm-5 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z']],
-    ['note', ['随记','M5 19l1-5L17 3l4 4-11 11-5 1Zm10-14 4 4M13 20h8']],
+    ['speech', ['语音转写','M3 9v6m4-10v14m5-17v20m5-15v10m4-8v6']],
+    ['ambient', ['环境声音','M12 2v20M2 12h20M5 5l14 14M19 5 5 19']],
+    ['location', ['位置','M12 2 22 12 12 22 2 12Z M9 12h6m-3-3v6']],
+    ['note', ['随记','M8 3 3 21M16 3l-5 18M4 9h17M2 15h17']],
     ['base', ['基础记录','M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h5']]
   ]);
   const panel = $('category-panel');
@@ -131,12 +137,12 @@
     const checked = new Set(selectedTypes);
     const choices = document.createDocumentFragment();
     for (const kind of names) {
-      const label = node('label');
+      const label = node('label',undefined,styleFor(kind));
       const input = node('input');
       input.type = 'checkbox';
       input.value = kind;
       input.checked = checked.has(kind);
-      label.append(input, typeName(kind));
+      label.append(input, symbol(kind), node('span',typeName(kind)));
       choices.append(label);
     }
     $('choices').append(choices);
@@ -178,26 +184,136 @@
     svg.append(p);
     return svg;
   }
+  const styleFor = kind => typeDisplay.has(kind) ? kind : 'other';
+  const symbol = kind => icon(typeDisplay.get(kind)?.[1] ?? 'M3 12h18m-9-9v18');
+  const fullTime = d => `${clock(d)}:${pad(d.getSeconds())}`;
+  function startDay(start, today) {
+    const section = node('section');
+    const heading = node('h2');
+    const date = node('span',undefined,'date');
+    date.append(node('b',pad(start.getMonth()+1)),node('i'),node('b',pad(start.getDate())));
+    const meta = node('span',undefined,'meta');
+    meta.append(node('span',start.getFullYear()),node('small','星期'+weekday[start.getDay()]));
+    if (today) meta.append(node('em','今天'));
+    heading.setAttribute('aria-label',`${start.getFullYear()}年${start.getMonth()+1}月${start.getDate()}日 星期${weekday[start.getDay()]}${today ? ' 今天' : ''}`);
+    const score = node('span',undefined,'score');
+    const timespan = node('span',undefined,'span');
+    const count = node('span',undefined,'count');
+    const chart = document.createElementNS('http://www.w3.org/2000/svg','svg');
+    chart.setAttribute('viewBox','0 0 360 36');
+    chart.setAttribute('preserveAspectRatio','none');
+    chart.setAttribute('aria-hidden','true');
+    chart.classList.add('summary');
+    const caption = node('span',undefined,'caption');
+    caption.append(node('span','时长谱','score-name'),timespan,count);
+    score.append(chart,caption);
+    heading.append(date,meta,score);
+    section.append(heading);
+    $('feed').append(section);
+    return {section, timespan, count, chart, date:key(start), first:clock(start), marks:[], minute:null};
+  }
+
+  function drawScore(group) {
+    const {first,last,marks,chart} = group;
+    const total = marks.length;
+    chart.replaceChildren();
+    chart.classList.toggle('sparse',total < 16);
+    for (const [mode,limit] of [['wide',48],['compact',28]]) {
+      const n = Math.min(limit,total);
+      const paths = new Map();
+      for (let i=0; i<n; i++) {
+        const {kind,height} = marks[n === 1 ? 0 : Math.round(i*(total-1)/(n-1))];
+        const x = (i+.5)*360/n;
+        paths.set(kind, (paths.get(kind) || '')+`M${x} 35v-${height}`);
+      }
+      for (const [kind,commands] of paths) {
+        const path = document.createElementNS(chart.namespaceURI,'path');
+        path.setAttribute('class',`${mode} ${kind}`);
+        path.setAttribute('d',commands);
+        chart.append(path);
+      }
+    }
+    chart.parentElement.title = '按时间倒序显示已载入记录。颜色表示类别，高度表示相对时长，宽屏最多取样 48 条，窄屏 28 条。';
+    group.timespan.textContent = first === last ? first : `${first} → ${last}`;
+    group.count.textContent = `已载入 ${total} 条`;
+  }
+
+  // One compact, descending minute scale: every tick is an event, not an audio sample.
+  function minuteIndex(stamp) {
+    const strip = node('span',undefined,'track');
+    strip.setAttribute('aria-hidden','true');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','0 0 600 40');
+    svg.setAttribute('preserveAspectRatio','none');
+    const ruler = node('span',undefined,'ruler');
+    for (const label of ['60','30','00 秒']) ruler.append(node('i',label));
+    strip.append(svg,ruler);
+    stamp.append(strip);
+    return svg;
+  }
+
+  function markEvent(chart,start,kind,seconds) {
+    const x = Math.max(8,Math.min(592,600-start.getSeconds()*10-start.getMilliseconds()/100));
+    const tick = document.createElementNS(chart.namespaceURI,'path');
+    const height = Math.min(36,14+Math.log2(seconds+1)*10);
+    tick.setAttribute('d',`M${x} 39v-${height}`);
+    tick.setAttribute('class',kind);
+    chart.append(tick);
+  }
+
+  function addRecord(item, start, today) {
+    if (day?.date !== key(start)) day = startDay(start,key(start) === today);
+    const minute = Math.floor(start.getTime()/60000);
+    if (day.minute !== minute) {
+      day.minute = minute;
+      day.lastType = null;
+      const block = node('div',undefined,'minute');
+      const stamp = node('h3');
+      day.tally = node('small');
+      stamp.append(node('span',clock(start)),day.tally);
+      day.index = minuteIndex(stamp);
+      day.lines = node('div',undefined,'lines');
+      block.append(stamp,day.lines);
+      day.section.append(block);
+    }
+    const end = item.ended_at ? new Date(item.ended_at) : null;
+    const seconds = end ? Math.max(0,(end-start)/1000) : 0;
+    day.marks.push({kind:styleFor(item.type), height:Math.min(34,Math.round(5+Math.log2(1+seconds)*10))});
+    day.last = clock(start);
+    markEvent(day.index,start,styleFor(item.type),seconds);
+    const row = article(item,start,end,seconds);
+    if (day.lastType === item.type && typeDisplay.has(item.type)) {
+      row.classList.add('continuation');
+      day.lines.lastElementChild.classList.add('continues');
+    }
+    day.lastType = item.type;
+    day.lines.append(row);
+    day.tally.textContent = `${day.lines.childElementCount} 条`;
+  }
+
   const observer = new ResizeObserver(entries => {
     for (const {target: p} of entries) {
       p.nextElementSibling.hidden = p.classList.contains('fold') && p.scrollHeight <= p.clientHeight + 1;
     }
   });
-  function article(item, start) {
-    const [title, path] = typeDisplay.get(item.type) ?? [item.type,typeDisplay.get('base')[1]];
-    const row = node('article', undefined, typeDisplay.has(item.type) ? item.type : '');
-    const time = node('time',clock(start),'time');
+  function article(item,start,end,seconds) {
+    const row = node('article',undefined,styleFor(item.type));
+    if (item.content.length > 20 || item.content.includes('\n') || seconds >= 60) row.classList.add('long');
+    const time = node('time',undefined,'time');
     time.dateTime = item.started_at;
-    if (item.ended_at) {
-      const end = new Date(item.ended_at);
-      const sameDay = key(start) === key(end);
-      if (!sameDay || clock(start) !== clock(end)) {
-        const prefix = sameDay ? '' : dateLabel(end)+' ';
-        time.append(node('small','– '+prefix+clock(end)));
-      }
+    const crossDay = end && key(start) !== key(end);
+    const interval = fullTime(start) + (end ? ` – ${crossDay ? dateLabel(end)+' ' : ''}${fullTime(end)}` : '');
+    time.title = interval;
+    time.setAttribute('aria-label',interval);
+    time.append(node('b',':'+pad(start.getSeconds())));
+    if (end) {
+      const duration = seconds < 60 ? `${seconds < .1 ? '<0.1' : seconds.toFixed(1)} s` : `至 ${clock(end)}`;
+      const elapsed = node('small',crossDay ? `${dateLabel(end)} ${clock(end)}` : duration);
+      time.append(elapsed);
     }
-    const kind = node('strong',title);
-    kind.prepend(icon(path));
+    const kind = node('strong');
+    kind.title = typeName(item.type);
+    kind.append(symbol(item.type),node('span',typeName(item.type)));
     const entry = node('div',undefined,'entry');
     const text = node('p',item.content,'fold');
     const toggle = node('button');
@@ -213,7 +329,7 @@
       if (toggle.hidden || (!toggle.contains(event.target) && !window.getSelection()?.isCollapsed)) return;
       const opening = text.classList.contains('fold');
       setOpen(opening);
-      if (!opening && row.getBoundingClientRect().top < row.parentNode.firstElementChild.getBoundingClientRect().bottom) {
+      if (!opening && row.getBoundingClientRect().top < main.getBoundingClientRect().top + row.closest('section').firstElementChild.offsetHeight) {
         row.scrollIntoView({block:'start'});
       }
     };
@@ -245,7 +361,7 @@
     seen.clear();
     cursors.clear();
     cursor = null;
-    lastDay = '';
+    day = null;
     hidden = 0;
   }
   function validPage(page) {
@@ -273,23 +389,15 @@
       if (current !== generation) return;
       if (!validPage(page)) throw new Error('invalid page');
       const previousCount = seen.size;
-      let group = $('feed').lastElementChild;
+      const changed = new Set();
       const today = key(new Date());
       for (const item of page.items) {
         if (seen.has(item.id)) continue;
         seen.add(item.id);
-        const start = new Date(item.started_at);
-        if (lastDay !== key(start)) {
-          lastDay = key(start);
-          const heading = node('h2',dateLabel(start));
-          heading.append(node('small','星期'+weekday[start.getDay()]));
-          if (lastDay === today) heading.append(node('span','今天'));
-          group = node('section');
-          group.append(heading);
-          $('feed').append(group);
-        }
-        group.append(article(item,start));
+        addRecord(item,new Date(item.started_at),today);
+        changed.add(day);
       }
+      for (const group of changed) drawScore(group);
       cursor = page.next_cursor;
       if (cursor) cursors.add(cursor);
       hidden += page.skipped ?? 0;
