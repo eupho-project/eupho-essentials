@@ -108,7 +108,7 @@ async function checkScrolling(page) {
   });
   const pages = () => page.evaluate(() => window.pages);
   const scroll = gap => page.locator('main').evaluate((main, gap) => {
-    main.scrollTop = main.scrollHeight - main.clientHeight - gap;
+    main.scrollTop = gap;
     return main.scrollTop;
   },gap);
   for (const width of [1024,390]) {
@@ -116,6 +116,8 @@ async function checkScrolling(page) {
     await page.goto(web);
     await page.waitForSelector('article');
     assert.equal(await page.locator('#more').count(),0);
+    assert.ok(await page.locator('main').evaluate(m => m.scrollHeight-m.clientHeight-m.scrollTop < 2));
+    assert.deepEqual(await page.locator('article p').allTextContents(),Array.from({length:10},(_,i) => `记录 ${9-i}`));
     await scroll(250);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.deepEqual(await pages(),[{}]);
@@ -147,7 +149,95 @@ async function checkScrolling(page) {
   assert.ok(day.start && day.end);
   assert.deepEqual(next,{...day,cursor:'second'});
   await page.close();
-  console.log('OK: near-bottom prefetch, no duplicate reads, retry same cursor, resize and date scope');
+  console.log('OK: oldest-first DOM, initial end, near-top prefetch, no duplicate reads, retry same cursor, resize and date scope');
+}
+
+async function checkReadingPosition(page) {
+  await page.setViewportSize({width:390,height:730});
+  await page.addInitScript(() => {
+    const interval = window.setInterval.bind(window);
+    window.setInterval = (cb,ms,...args) => {
+      if (ms === 60000) window.probe = cb;
+      return interval(cb,ms,...args);
+    };
+    const row = i => ({id:String(i),type:'custom',content:`编号 ${i}\n第二行\n第三行`,
+      started_at:new Date(Date.parse('2026-04-12T16:01:30Z') - 3000*i).toISOString(),ended_at:null});
+    const batch = (i,n) => Array.from({length:n},(_,j)=>row(i+j));
+    window.requests = [];
+    window.eupho = Object.assign(new EventTarget(), {
+      ready() {},
+      call(method,args) {
+        window.requests.push(args);
+        if (args.cursor) return new Promise(resolve => {
+          window.deliver = () => resolve({items:batch(24,45),next_cursor:null});
+        });
+        if (window.hold) return new Promise(resolve => { window.lateProbe = resolve; });
+        if (window.deny) throw {code:'permission-denied'};
+        return {items:batch(window.updated ? -1 : 0,25),next_cursor:'older'};
+      }
+    });
+  });
+  const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const atEnd = () => page.locator('main').evaluate(m => m.scrollHeight-m.clientHeight-m.scrollTop <= 2);
+  const scroll = top => page.locator('main').evaluate((m,y) => { m.scrollTop = y; },top);
+  await page.goto(web);
+  await page.waitForSelector('article');
+  await settle();
+  assert.ok(await atEnd());
+  assert.equal(await page.innerText('#position'),'00:01');
+  await scroll(100);
+  await page.waitForFunction(() => !!window.deliver);
+  // Move again before the response arrives. The anchor must not be from request time.
+  await scroll(285);
+  const anchor = page.locator('article').nth(8);
+  await anchor.locator('button').click();
+  await settle();
+  const y = await page.locator('article.open').evaluate(el => el.getBoundingClientRect().top);
+  await page.evaluate(() => window.deliver());
+  await page.getByText('已读到最早一条').waitFor();
+  await settle();
+  const after = await page.locator('article.open').evaluate(el => el.getBoundingClientRect().top);
+  assert.ok(Math.abs(after-y)<1.5,`history insertion moved an open row: ${y} → ${after}`);
+  assert.equal(await page.locator('article').count(),69);
+  assert.equal(await page.locator('section').count(),2);
+  assert.equal(await page.locator('h3').count(),4);
+  assert.deepEqual(await page.locator('article p').evaluateAll(rows=>rows.map(r=>Number(r.textContent.split('\n')[0].slice(3)))),
+    Array.from({length:69},(_,i)=>68-i));
+  assert.equal(await page.locator('.run > .reply:first-child').count(),0);
+  await scroll(0);
+  await settle();
+  assert.equal(await page.locator('#number').getAttribute('datetime'),'2026-04-12');
+  await page.click('#return');
+  await settle();
+  assert.ok(await atEnd());
+  assert.equal(await page.locator('#number').getAttribute('datetime'),'2026-04-13');
+  assert.equal(await page.locator('article.open').count(),1);
+  assert.equal(await page.evaluate(() => window.requests.length),2);
+  await page.locator('#dial').press('Home');
+  await settle();
+  assert.equal(await page.innerText('#position'),'00:00');
+  assert.ok(await page.evaluate(() => Math.abs(document.querySelector('section:last-child .passage').getBoundingClientRect().top -
+    document.querySelector('main').getBoundingClientRect().top) < 1));
+  const here = await page.locator('main').evaluate(m => m.scrollTop);
+  await page.evaluate(async () => { window.updated = true; await window.probe(); });
+  await page.getByText('有新记录').waitFor();
+  assert.equal(await page.locator('main').evaluate(m => m.scrollTop),here);
+  assert.equal(await page.locator('article').count(),69);
+  await page.getByRole('button',{name:'查看最新'}).click();
+  await settle();
+  assert.ok(await atEnd());
+  assert.match(await page.locator('article p').last().innerText(),/编号 -1/);
+  await page.evaluate(() => { window.hold = true; window.probe(); });
+  await page.evaluate(() => { window.hold = false; });
+  await page.click('#today');
+  await page.evaluate(() => window.lateProbe({items:[{id:'late',content:'old',type:'custom',started_at:new Date().toISOString(),ended_at:null}],next_cursor:null}));
+  assert.equal(await page.isVisible('#return'),false);
+  await page.evaluate(async () => { window.deny = true; await window.probe(); });
+  assert.equal(await page.locator('article').count(),0);
+  assert.equal(await page.innerText('#notice'),'');
+  assert.match(await page.innerText('#status'),/读取权限/);
+  await page.close();
+  console.log('OK: ascending midnight seam, open-row anchor, timeline, return, non-interrupting updates, stale and denied probes');
 }
 
 async function checkFilters(page) {
@@ -192,7 +282,7 @@ async function checkFilters(page) {
   await page.getByText('第 100 条').waitFor();
   assert.equal(await page.locator('article').count(),100);
   assert.equal(await page.locator('#base').count(),0);
-  await page.locator('main').evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await page.locator('main').evaluate(el => { el.scrollTop = 0; });
   await page.getByText('第 101 条').waitFor();
   assert.equal(await page.locator('article').count(),101);
   assert.equal(await page.locator('h3').count(),1);
@@ -290,10 +380,22 @@ async function checkOpenTypes(page) {
   assert.equal(await page.locator('article').count(),5);
   assert.equal(await page.locator('details').count(),1);
   assert.equal(await page.locator('.reply').count(),1);
+  // A run indicates proximity, not priority. Compare it to a standalone record too.
+  for (const width of [1280,390,320]) {
+    await page.setViewportSize({width,height:640});
+    const styles = await page.locator('.run article').evaluateAll(rows => rows.map(row =>
+      ['p','.second'].map(selector => {
+        const {fontWeight,fontSize,color} = getComputedStyle(row.querySelector(selector));
+        return {fontWeight,fontSize,color};
+      })));
+    assert.equal(styles.length,3);
+    assert.deepEqual(styles[1],styles[0],`first row emphasis at ${width}px`);
+    assert.deepEqual(styles[2],styles[0],`following row emphasis at ${width}px`);
+  }
   assert.equal(await page.locator('summary small').innerText(),'2 条');
   const mark = await page.locator('summary svg').first().evaluate(el => el.outerHTML);
   await page.locator('summary').press('Enter');
-  assert.deepEqual(await page.locator('.member p').allInnerTexts(),['原文 a','原文 b']);
+  assert.deepEqual(await page.locator('.member p').allInnerTexts(),['原文 b','原文 a']);
   assert.deepEqual(await page.locator('.member strong').allInnerTexts(),[name,name]);
   assert.ok(await page.locator('main').evaluate(el => el.scrollWidth === el.clientWidth));
   await page.click('#categories');
@@ -326,6 +428,7 @@ async function run(browser) {
     return p;
   }
   await checkScrolling(await open());
+  await checkReadingPosition(await open());
   await checkFilters(await open());
   await checkOpenTypes(await open());
   const page = await open();
@@ -340,13 +443,14 @@ async function run(browser) {
     assert.equal(await page.locator('section').count(),4);
     assert.equal(await page.innerText('#weekday').then(text => text.startsWith('今天')),true);
     assert.equal(await page.locator('#dial').getAttribute('max'),'4');
+    await page.locator('main').evaluate(main => { main.scrollTop = 0; });
     const layout = await page.evaluate(() => {
       const rect = sel => document.querySelector(sel).getBoundingClientRect();
       return {
         type:rect('article button'), text:rect('article p'), stamp:rect('h3'), second:rect('.second'),
         landscape:rect('#shore'), feed:rect('main'),
-        row:rect('[data-kind=location]'), long:rect('[data-kind=note] p').height,
-        line:parseFloat(getComputedStyle(document.querySelector('[data-kind=note] p')).lineHeight),
+        row:rect('[data-kind=location]'), long:rect('section:last-child [data-kind=note] p').height,
+        line:parseFloat(getComputedStyle(document.querySelector('section:last-child [data-kind=note] p')).lineHeight),
       };
     });
     assert.ok(Math.abs(layout.long - layout.line * 2) < 2);
@@ -372,25 +476,26 @@ async function run(browser) {
     if (process.env.CAPTURE && width !== 320) {
       await page.screenshot({path:`dist/reader-${width}.png`});
     }
-    await page.locator('[data-kind=note] p').first().click();
-    assert.ok(await page.locator('[data-kind=note] p').first().evaluate(el => el.clientHeight) > layout.long);
+    await page.locator('[data-kind=note] p').last().click();
+    assert.ok(await page.locator('[data-kind=note] p').last().evaluate(el => el.clientHeight) > layout.long);
     await page.getByRole('button',{name:'收起'}).click();
-    await page.locator('#dial').press('End');
     await page.locator('main').evaluate(main => { main.scrollTop = main.scrollHeight; });
     await page.getByText('已读到最早一条').waitFor();
     assert.equal(await count(), 12);
     assert.equal(await page.locator('h2').count(), 4);
     assert.equal(await page.locator('section').count(), 4);
-    await page.locator('main').evaluate(main => { main.scrollTop = 0; });
     await page.waitForFunction(() => document.querySelector('#position').textContent === '14:32');
     const pinned = await page.locator('#calendar').boundingBox();
     await page.locator('#dial').press('ArrowLeft');
     await page.waitForFunction(() => document.querySelector('#position').textContent === '13:46');
     assert.deepEqual(await page.locator('#calendar').boundingBox(), pinned);
-    assert.ok(await page.evaluate(() => Math.abs(document.querySelectorAll('.passage')[1].getBoundingClientRect().top -
-      document.querySelector('main').getBoundingClientRect().top) < 1));
+    assert.ok(await page.evaluate(() => {
+      const part = document.querySelectorAll('section:last-child .passage')[3].getBoundingClientRect();
+      const box = document.querySelector('main').getBoundingClientRect();
+      return part.top >= box.top-1 && part.top < box.bottom;
+    }));
     await page.click('#today');
-    assert.equal(await page.locator('main').evaluate(el => el.scrollTop), 0);
+    assert.ok(await page.locator('main').evaluate(el => el.scrollHeight-el.clientHeight-el.scrollTop <= 2));
     assert.equal(await count(), 5);
     assert.equal(await page.locator('#base').count(),0);
     await page.click('#categories');
@@ -493,13 +598,13 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
   });
   await p.goto(web);
   await p.getByText('下一条').waitFor();
-  assert.equal(await p.innerText('.entry p'), '<img src=x>真实文本');
+  assert.equal(await p.locator('.entry p').last().innerText(), '<img src=x>真实文本');
   assert.equal(await p.locator('article img').count(), 0);
   await p.fill('#date','2026-03-08');
   await p.getByText('下一条').waitFor();
   assert.equal(await p.locator('article').count(),2);
   assert.equal(await p.locator('h2').count(),1);
-  await p.locator('article button').last().click();
+  await p.locator('article button').first().click();
   assert.match(await p.innerText('article.open time'),/3月9日 00:20/);
   const day = {start:'2026-03-08T05:00:00.000Z', end:'2026-03-09T04:00:00.000Z'};
   assert.deepEqual(calls,[{},{cursor:'page-two'},day,{...day,cursor:'page-two'}]);
