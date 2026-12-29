@@ -212,6 +212,48 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
   assert.equal(calls.length,before);
   await p.click('#refresh');
   await p.waitForSelector('article');
+  // Base records stay hidden unless asked for; a day of uploads alone says so.
+  const asked = [];
+  await p.exposeFunction('asked', args => { asked.push(args); });
+  const record = (id, type, content) => ({id,type,content,started_at:'2026-03-08T14:00:00Z',ended_at:null});
+  await p.evaluate(base => {
+    window.browse = async args => {
+      await window.asked(args);
+      return args.base ? {items:[base],next_cursor:null,skipped:0} : {items:[],next_cursor:null,skipped:3};
+    };
+  }, record('b','base','收到了一份位置数据'));
+  await p.fill('#date','2026-03-08');
+  await p.getByText('这一天上传了 3 份数据，还没有处理结果').waitFor();
+  assert.equal(await p.locator('article').count(),0);
+  assert.equal(await p.isVisible('#more'),false);
+  await p.click('#base');
+  await p.getByText('收到了一份位置数据').waitFor();
+  assert.equal(await p.innerText('#base'),'隐藏基础记录');
+  assert.equal(await p.getAttribute('#base','aria-pressed'),'true');
+  assert.equal(asked.at(-1).base,true);
+  assert.ok(asked.slice(0,-1).every(args => !('base' in args)));
+  await p.click('#base');
+  await p.getByText('这一天上传了 3 份数据，还没有处理结果').waitFor();
+  assert.equal(await p.innerText('#base'),'显示基础记录');
+  // A stretch of base records only: nothing to show yet, but the search can go on.
+  await p.evaluate(note => {
+    window.browse = async args => args.cursor
+      ? {items:[note],next_cursor:null,skipped:1} : {items:[],next_cursor:'deeper',skipped:50};
+  }, record('n','note','找到了'));
+  await p.click('#refresh');
+  await p.getByText('这一段只有基础记录').waitFor();
+  assert.equal(await p.innerText('#more'),'继续查找更早的记录');
+  await p.click('#more');
+  await p.getByText('找到了').waitFor();
+  assert.equal(await p.innerText('#status'),'已读到最早一条');
+  // An empty page with a cursor and nothing hidden is still malformed.
+  await p.evaluate(() => { window.browse = () => ({items:[],next_cursor:'loop',skipped:0}); });
+  await p.click('#refresh');
+  await p.getByRole('button',{name:'重试'}).waitFor();
+  await p.evaluate(() => { window.browse = window.readPage; });
+  await p.click('#all');
+  await p.waitForSelector('article');
+  console.log('OK: base records hidden by default, upload count, toggle, search past base-only pages');
   await p.evaluate(() => window.eupho.dispatchEvent(new Event('beforeclose')));
   assert.equal(await p.locator('article').count(),0);
   assert.deepEqual(errors,[]);

@@ -14,7 +14,7 @@
   const dateLabel = d => (d.getFullYear() === new Date().getFullYear() ? '' : `${d.getFullYear()}年`) + `${d.getMonth()+1}月${d.getDate()}日`;
   const bridge = window.eupho;
   let selected = '', month = new Date(), generation = 0, cursor = null;
-  let lastDay = '', filter = {};
+  let lastDay = '', filter = {}, showBase = false, hidden = 0;
   const seen = new Set(), cursors = new Set();
 
   function calendar() {
@@ -47,6 +47,12 @@
   $('today').onclick = () => select(key(new Date()));
   $('date').onchange = e => select(e.target.value);
   $('refresh').onclick = () => select(selected);
+  $('base').onclick = () => {
+    showBase = !showBase;
+    $('base').setAttribute('aria-pressed', showBase);
+    $('base').textContent = showBase ? '隐藏基础记录' : '显示基础记录';
+    select(selected);
+  };
 
   function select(date) {
     selected = date;
@@ -133,11 +139,15 @@
     cursors.clear();
     cursor = null;
     lastDay = '';
+    hidden = 0;
   }
   function validPage(page) {
     const nonempty = s => typeof s === 'string' && s.length > 0;
     return Array.isArray(page?.items) && page.items.length <= 20 &&
-      (page.next_cursor === null || (nonempty(page.next_cursor) && !cursors.has(page.next_cursor) && page.items.length > 0)) &&
+      (page.skipped === undefined || (Number.isInteger(page.skipped) && page.skipped >= 0)) &&
+      // 一页全是被隐藏的基础记录时，可以没有条目但仍有游标。
+      (page.next_cursor === null || (nonempty(page.next_cursor) && !cursors.has(page.next_cursor) &&
+        (page.items.length > 0 || page.skipped > 0))) &&
       page.items.every(r => nonempty(r?.id) && nonempty(r.content) && nonempty(r.type) &&
         nonempty(r.started_at) && Number.isFinite(Date.parse(r.started_at)) &&
         (r.ended_at === null || (nonempty(r.ended_at) && Number.isFinite(Date.parse(r.ended_at)))));
@@ -152,7 +162,7 @@
     try {
       if (!bridge?.call || !bridge.addEventListener || !bridge.ready) throw {code:'no-bridge'};
       const page = await Promise.race([
-        bridge.call('browse', cursor ? {...filter,cursor} : {...filter}),
+        bridge.call('browse', {...filter, ...(showBase && {base:true}), ...(cursor && {cursor})}),
         new Promise((_,reject) => { timer = setTimeout(reject,12000); })
       ]);
       if (current !== generation) return;
@@ -173,9 +183,14 @@
       $('feed').append(batch);
       cursor = page.next_cursor;
       if (cursor) cursors.add(cursor);
-      status.textContent = cursor ? '' : seen.size ? '已读到最早一条' : selected ? '这一天没有记录' : '还没有记录';
+      hidden += page.skipped ?? 0;
+      // 基础记录每份上传一条。只有它们时说明数据收到了，但还没有处理结果。
+      status.textContent = cursor ? (seen.size ? '' : '这一段只有基础记录')
+        : seen.size ? '已读到最早一条'
+        : hidden ? `${selected ? '这一天上传了' : '已上传'} ${hidden} 份数据，还没有处理结果`
+        : selected ? '这一天没有记录' : '还没有记录';
       more.hidden = !cursor;
-      more.textContent = '加载更早的记录';
+      more.textContent = seen.size ? '加载更早的记录' : '继续查找更早的记录';
     } catch (error) {
       if (current !== generation) return;
       if (error?.code === 'no-bridge') {

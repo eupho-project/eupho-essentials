@@ -88,6 +88,7 @@ article { scroll-margin-top: 68px; }
 footer { padding: 26px 0; text-align: center; font-size: .875rem; color: var(--soft); }
 #feed:empty + footer { padding-top: 18vh; }
 #more { background: var(--wash); color: var(--green); padding: 10px 22px; border-radius: 22px; margin-top: 12px; }
+#base { margin-top: 22px; padding: 6px 12px; font-size: .8125rem; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 800px) {
   aside { position: sticky; top: 0; z-index: 1; width: 100%; overflow: visible; padding: env(safe-area-inset-top) 0 0; }
   .rail { width: 100%; padding: 9px 16px; container-type: inline-size; }
