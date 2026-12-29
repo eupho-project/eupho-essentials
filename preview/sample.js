@@ -2,12 +2,14 @@
 (() => {
   const samples = [
     [0, '14:32', 3, 'speech', '沿着河堤再往前走一小段，有一条岔路通到旧书店。下次早点来，带上相机，下午的光正好落在那排窗户上。'],
+    [0, '14:07', 0, 'base', '记录了一份运动数据。'],
     [0, '13:46', 0, 'location', '滨江公园 · 南岸步道'],
     [0, '12:15', 0, 'note', '今天在街角的小店吃到了很喜欢的番茄面。老板说，汤底要用两种番茄，一种味道酸一点，一种熟透了，炖出来才有甜味。\n回家可以试试：先把熟透的番茄切小块，用油炒到起沙，再放另一种番茄，加一点盐和热水。等汤浓了，最后打一个鸡蛋，放一把青菜。\n下次去菜场记得买一小把香葱。'],
     [0, '09:08', 8, 'ambient', '窗外有断断续续的鸟鸣，远处传来电车经过的声音。'],
     [0, '08:20', 1, 'speech', '周六上午去图书馆还书，顺便把上次没看完的那本植物图鉴借回来。'],
     [1, '20:17', 0, 'note', '整理照片的时候发现，同一棵树已经拍了四季。可以选出四张，洗成一套明信片。'],
     [1, '17:40', 0, 'location', '梧桐路 · 花市'],
+    [1, '16:10', 0, 'base', '记录了一份位置数据。'],
     [1, '15:30', 4, 'ambient', '雨声渐渐变小，附近有人在收伞。'],
     [1, '10:06', 2, 'speech', '先把阳台左边的位置空出来，给新买的薄荷换个大盆。'],
     [2, '18:07', 0, 'note', '日落比想象中快。刚把画架支好，远山已经从紫色变成了蓝色。'],
@@ -24,11 +26,13 @@
   });
   window.eupho = Object.assign(new EventTarget(), {
     ready() {},
-    async call(method, {start,end,cursor}) {
+    async call(method, {start,end,cursor,base}) {
       if (method !== 'browse') throw new Error('Unsupported preview method');
       const rows = items.filter(r => !start || (r.started_at >= start && r.started_at < end));
-      const from = Number(cursor ?? 0), to = from + 6;
-      return {items:rows.slice(from,to), next_cursor:to < rows.length ? String(to) : null};
+      const from = Number(cursor ?? 0), to = from + 10;
+      const page = rows.slice(from,to);
+      const visible = page.filter(r => base || r.type !== 'base');
+      return {items:visible, skipped:page.length-visible.length, next_cursor:to < rows.length ? String(to) : null};
     }
   });
 })();

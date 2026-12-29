@@ -13,36 +13,10 @@
   const weekday = '日一二三四五六';
   const dateLabel = d => (d.getFullYear() === new Date().getFullYear() ? '' : `${d.getFullYear()}年`) + `${d.getMonth()+1}月${d.getDate()}日`;
   const bridge = window.eupho;
-  let selected = '', month = new Date(), generation = 0, cursor = null;
+  let selected = '', generation = 0, cursor = null;
   let lastDay = '', filter = {}, showBase = false, hidden = 0;
   const seen = new Set(), cursors = new Set();
 
-  function calendar() {
-    const today = key(new Date());
-    $('month').textContent = `${month.getFullYear()} 年 ${month.getMonth()+1} 月`;
-    const d = new Date(month);
-    d.setDate(1);
-    const cells = Array.from('一二三四五六日', day => node('span', day));
-    for (let i = 0; i < (d.getDay()+6)%7; i++) cells.push(node('span'));
-    while (d.getMonth() === month.getMonth()) {
-      const date = key(d);
-      const btn = node('button', d.getDate());
-      btn.setAttribute('aria-label', date);
-      btn.setAttribute('aria-pressed', date === selected);
-      if (date === today) btn.setAttribute('aria-current', 'date');
-      btn.onclick = () => select(date);
-      cells.push(btn);
-      d.setDate(d.getDate()+1);
-    }
-    $('days').replaceChildren(...cells);
-  }
-  function move(step) {
-    month.setDate(1);
-    month.setMonth(month.getMonth()+step);
-    calendar();
-  }
-  $('prev').onclick = () => move(-1);
-  $('next').onclick = () => move(1);
   $('all').onclick = () => select('');
   $('today').onclick = () => select(key(new Date()));
   $('date').onchange = e => select(e.target.value);
@@ -50,31 +24,28 @@
   $('base').onclick = () => {
     showBase = !showBase;
     $('base').setAttribute('aria-pressed', showBase);
-    $('base').textContent = showBase ? '隐藏基础记录' : '显示基础记录';
     select(selected);
   };
 
   function select(date) {
     selected = date;
-    month = date ? new Date(date+'T12:00:00') : new Date();
     const today = date === key(new Date());
     $('all').setAttribute('aria-pressed', !date);
     $('today').setAttribute('aria-pressed', today);
     $('date').parentNode.classList.toggle('active', !!date && !today);
     $('date').value = date;
-    $('heading').textContent = !date ? '全部记录' : today ? '今天' : dateLabel(month);
-    calendar();
+    $('picked').textContent = date && !today ? dateLabel(new Date(date+'T12:00:00')) : '选日期';
     filter = {};
     if (date) {
       // 以设备自然日划分；次日零点不一定在 24 小时后。
       const start = new Date(date+'T00:00:00');
-      const end = new Date(month);
+      const end = new Date(date+'T12:00:00');
       end.setDate(end.getDate()+1);
       end.setHours(0,0,0,0);
       filter = {start: start.toISOString(), end: end.toISOString()};
     }
     clear();
-    window.scrollTo(0,0);
+    document.querySelector('main').scrollTop = 0;
     load();
   }
 
@@ -106,28 +77,35 @@
     time.dateTime = item.started_at;
     if (item.ended_at) {
       const end = new Date(item.ended_at);
-      const prefix = key(start) === key(end) ? '' : dateLabel(end)+' ';
-      time.append(node('small',prefix+clock(end)));
+      const sameDay = key(start) === key(end);
+      if (!sameDay || clock(start) !== clock(end)) {
+        const prefix = sameDay ? '' : dateLabel(end)+' ';
+        time.append(node('small','– '+prefix+clock(end)));
+      }
     }
-    const glyph = node('div',undefined,'icon');
-    glyph.append(icon(path));
+    const kind = node('strong',title);
+    kind.prepend(icon(path));
     const entry = node('div',undefined,'entry');
     const text = node('p',item.content,'fold');
     const toggle = node('button');
     toggle.hidden = true;
+    toggle.append(icon('m6 9 6 6 6-6'));
     const setOpen = open => {
       text.classList.toggle('fold',!open);
       toggle.setAttribute('aria-expanded',open);
-      toggle.replaceChildren(open ? '收起' : '展开全文',icon('m6 9 6 6 6-6'));
+      toggle.setAttribute('aria-label', open ? '收起' : '展开全文');
     };
     setOpen(false);
-    toggle.onclick = () => {
+    row.onclick = event => {
+      if (toggle.hidden || (!toggle.contains(event.target) && !window.getSelection()?.isCollapsed)) return;
       const opening = text.classList.contains('fold');
       setOpen(opening);
-      if (!opening && row.getBoundingClientRect().top < 0) row.scrollIntoView({block:'start'});
+      if (!opening && row.getBoundingClientRect().top < row.parentNode.firstElementChild.getBoundingClientRect().bottom) {
+        row.scrollIntoView({block:'start'});
+      }
     };
-    entry.append(node('strong',title),text,toggle);
-    row.append(time,glyph,entry);
+    entry.append(text,toggle);
+    row.append(time,kind,entry);
     observer.observe(text);
     return row;
   }
@@ -158,6 +136,7 @@
     more.hidden = true;
     status.textContent = '正在读取…';
     $('refresh').disabled = true;
+    $('refresh').hidden = false;
     let timer;
     try {
       if (!bridge?.call || !bridge.addEventListener || !bridge.ready) throw {code:'no-bridge'};
@@ -167,7 +146,8 @@
       ]);
       if (current !== generation) return;
       if (!validPage(page)) throw new Error('invalid page');
-      const batch = document.createDocumentFragment();
+      let group = $('feed').lastElementChild;
+      const today = key(new Date());
       for (const item of page.items) {
         if (seen.has(item.id)) continue;
         seen.add(item.id);
@@ -176,11 +156,13 @@
           lastDay = key(start);
           const heading = node('h2',dateLabel(start));
           heading.append(node('small','星期'+weekday[start.getDay()]));
-          batch.append(heading);
+          if (lastDay === today) heading.append(node('span','今天'));
+          group = node('section');
+          group.append(heading);
+          $('feed').append(group);
         }
-        batch.append(article(item,start));
+        group.append(article(item,start));
       }
-      $('feed').append(batch);
       cursor = page.next_cursor;
       if (cursor) cursors.add(cursor);
       hidden += page.skipped ?? 0;
@@ -194,6 +176,7 @@
     } catch (error) {
       if (current !== generation) return;
       if (error?.code === 'no-bridge') {
+        $('refresh').hidden = true;
         status.textContent = '请在 Eupho 中打开记录应用';
       } else if (['permission-denied','unauthorized','invalidated','module-disabled',
                   'app-revision-mismatch','method-not-exported'].includes(error?.code)) {
@@ -201,6 +184,7 @@
         status.textContent = '无法访问记录，请检查登录状态与读取权限';
       } else {
         status.textContent = '暂时无法读取记录';
+        $('refresh').hidden = !cursor;
         more.textContent = '重试';
         more.hidden = false;
       }
@@ -214,6 +198,7 @@
     clear();
     $('more').hidden = true;
     $('refresh').disabled = false;
+    $('refresh').hidden = false;
     $('status').textContent = '页面已暂停，请刷新记录';
   }
   // A permission change is a signal to discard, never a grant or a retry.

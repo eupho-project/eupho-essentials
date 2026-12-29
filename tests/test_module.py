@@ -22,13 +22,14 @@ VIEW = {'service': 'eupho.context', 'revision': 1, 'bindings': [
     {'id': 'other', 'provider': 'other.package.main', 'version': '3.0'},
     {'id': 'core', 'provider': CALLER['module'], 'version': '3.0'},
 ]}
-WEB = ['index.html', 'reader.css', 'reader.js', 'shore.svg']
+WEB = ['index.html', 'reader.css', 'reader.js']
 
 
 class PackageTests(unittest.TestCase):
     def test_delivery(self):
         package = SPEC['package']
         self.assertEqual(f"{package['namespace']}.{package['id']}.{MODULE['id']}", 'eupho.records.main')
+        self.assertEqual(MODULE['name'], '记录')
         self.assertIs(MODULE['pipe'], True)
         self.assertEqual(MODULE['provides'], {'eupho.app': ['3.0']})
         self.assertEqual(MODULE['requires'], [{'service': 'eupho.context', 'version': '3.0', 'optional': False}])
