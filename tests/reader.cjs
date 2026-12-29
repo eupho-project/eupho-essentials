@@ -64,6 +64,69 @@ async function checkThemes(page) {
   console.log('OK: OS × host theme, label contrast, large weekday and times on phone and desktop');
 }
 
+async function checkScrolling(page) {
+  // Hold the next page open while more scroll events arrive, then fail it once.
+  await page.addInitScript(() => {
+    const items = Array.from({length: 10}, (_, i) => ({
+      id:String(i), type:'note', content:`记录 ${i}`, started_at:'2026-03-08T14:00:00Z', ended_at:null,
+    }));
+    window.pages = [];
+    window.eupho = Object.assign(new EventTarget(), {
+      ready() {},
+      call(method,args) {
+        window.pages.push(args);
+        if (!args.cursor) return {items, next_cursor:'second'};
+        return new Promise((resolve,reject) => {
+          window.failPage = () => reject(new Error('offline'));
+          window.nextPage = () => resolve({items:[{...items[0],id:'last'}], next_cursor:null});
+        });
+      }
+    });
+  });
+  const pages = () => page.evaluate(() => window.pages);
+  const scroll = gap => page.locator('main').evaluate((main, gap) => {
+    main.scrollTop = main.scrollHeight - main.clientHeight - gap;
+    return main.scrollTop;
+  },gap);
+  for (const width of [1024,390]) {
+    await page.setViewportSize({width,height:330});
+    await page.goto(web);
+    await page.waitForSelector('article');
+    assert.equal(await page.locator('#more').count(),0);
+    await scroll(250);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await pages(),[{}]);
+    await scroll(150);
+    await page.waitForFunction(() => window.pages.length === 2);
+    await scroll(20);
+    await scroll(0);
+    await page.evaluate(() => window.failPage());
+    await page.waitForSelector('#retry');
+    await scroll(60);
+    await scroll(0);
+    assert.deepEqual(await pages(),[{}, {cursor:'second'}]);
+    assert.equal(await page.locator('article').count(),10);
+    await page.click('#retry');
+    await page.evaluate(() => window.nextPage());
+    await page.getByText('已读到最早一条').waitFor();
+    assert.equal(await page.locator('article').count(),11);
+    assert.ok(await page.locator('main').evaluate(main => main.scrollTop > 0));
+    await scroll(0);
+    assert.deepEqual(await pages(),[{}, {cursor:'second'}, {cursor:'second'}]);
+  }
+  await page.reload();
+  await page.waitForSelector('article');
+  await page.setViewportSize({width:1280,height:1000});
+  await page.waitForFunction(() => window.pages.length === 2);
+  await page.click('#today');
+  await page.waitForFunction(() => window.pages.length === 4);
+  const [, , day, next] = await pages();
+  assert.ok(day.start && day.end);
+  assert.deepEqual(next,{...day,cursor:'second'});
+  await page.close();
+  console.log('OK: near-bottom prefetch, no duplicate reads, retry same cursor, resize and date scope');
+}
+
 async function run(browser) {
   const errors = [];
   async function open(timezoneId = 'Asia/Shanghai') {
@@ -73,13 +136,14 @@ async function run(browser) {
     p.on('request', r => {if (/^https?:/.test(r.url())) errors.push(r.url());});
     return p;
   }
+  await checkScrolling(await open());
   const page = await open();
   for (const [width, height] of [[1280,870],[390,844],[320,640]]) {
     await page.setViewportSize({width,height});
     await page.goto(preview);
     const count = () => page.locator('article').count();
-    assert.equal(await count(), 8);
-    assert.equal(await page.locator('h2').count(), 2);
+    await page.waitForSelector('article');
+    if (width > 720) await page.getByText('已读到最早一条').waitFor();
     const expand = page.getByRole('button',{name:'展开全文'}).first();
     await expand.waitFor();
     assert.equal(await page.locator('aside, h1, header, .brand, .scene').count(), 0);
@@ -104,7 +168,8 @@ async function run(browser) {
     await page.locator('.note p').first().click();
     assert.ok(await page.locator('.note p').first().evaluate(el => el.clientHeight) > layout.long);
     await page.getByRole('button',{name:'收起'}).click();
-    await page.click('#more');
+    await page.locator('main').evaluate(main => { main.scrollTop = main.scrollHeight; });
+    await page.getByText('已读到最早一条').waitFor();
     assert.equal(await count(), 12);
     assert.equal(await page.locator('h2').count(), 4);
     assert.equal(await page.locator('section').count(), 4);
@@ -125,7 +190,7 @@ async function run(browser) {
     assert.equal(await page.innerText('#status'), '这一天没有记录');
     await page.click('#all');
     await page.click('#refresh');
-    assert.equal(await count(), 8);
+    assert.ok(await count() >= 8);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
   await checkThemes(page);
@@ -170,18 +235,16 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
     });
   });
   await p.goto(web);
-  await p.waitForSelector('article');
+  await p.getByText('下一条').waitFor();
   assert.equal(await p.innerText('.entry p'), '<img src=x>真实文本');
   assert.equal(await p.locator('article img').count(), 0);
   await p.fill('#date','2026-03-08');
-  await p.waitForSelector('article');
-  await p.click('#more');
   await p.getByText('下一条').waitFor();
   assert.equal(await p.locator('article').count(),2);
   assert.equal(await p.locator('h2').count(),1);
   assert.match(await p.innerText('article time small'),/3月9日 00:20/);
   const day = {start:'2026-03-08T05:00:00.000Z', end:'2026-03-09T04:00:00.000Z'};
-  assert.deepEqual(calls,[{},day,{...day,cursor:'page-two'}]);
+  assert.deepEqual(calls,[{},{cursor:'page-two'},day,{...day,cursor:'page-two'}]);
   console.log('OK: WebView → business method → simulated Core, DST, unknown type, plain text, duplicate ID');
 
   await p.evaluate(() => {
@@ -195,17 +258,19 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
   assert.equal(await p.locator('article').count(),0);
   await p.evaluate(() => { window.browse = () => ({}); });
   await p.click('#all');
-  assert.equal(await p.innerText('#more'),'重试');
-  await p.evaluate(() => { window.browse = window.readPage; });
-  await p.click('#more');
-  await p.waitForSelector('article');
-  await p.evaluate(() => { window.browse = () => Promise.reject({code:'permission-denied'}); });
-  await p.click('#more');
+  await p.waitForSelector('#retry');
+  await p.evaluate(() => {
+    window.browse = args => args.cursor ? Promise.reject({code:'permission-denied'}) : window.readPage(args);
+  });
+  await p.click('#retry');
+  await p.getByText('无法访问记录，请检查登录状态与读取权限').waitFor();
   assert.equal(await p.locator('article').count(),0);
   assert.match(await p.innerText('#status'), /读取权限/);
-  await p.evaluate(() => { window.browse = window.readPage; });
+  await p.evaluate(() => {
+    window.browse = args => args.cursor ? new Promise(resolve => { window.latePage = resolve; }) : window.readPage(args);
+  });
   await p.click('#refresh');
-  await p.waitForSelector('article');
+  await p.waitForFunction(() => !!window.latePage);
   // Host theme may differ from the browser color scheme. Do not reload.
   await p.setViewportSize({width:320,height:640});
   await p.evaluate(() => {
@@ -221,21 +286,19 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
   ]), [1, 'rgb(1, 2, 3)', '24px', 320]);
   const before = calls.length;
   await p.evaluate(() => {
-    window.browse = () => new Promise(resolve => { window.late = resolve; });
-    document.getElementById('more').click();
     window.eupho.dispatchEvent(new Event('permissionchange'));
   });
   assert.equal(await p.locator('article').count(),0);
-  assert.equal(await p.isVisible('#more'),false);
+  assert.equal(await p.isVisible('#retry'),false);
   await p.evaluate(() => {
-    window.late({items:[{id:'x',content:'stale',type:'note',started_at:new Date().toISOString(),ended_at:null}],next_cursor:null});
+    window.latePage({items:[{id:'x',content:'stale',type:'note',started_at:new Date().toISOString(),ended_at:null}],next_cursor:null});
     window.browse = window.readPage;
   });
   assert.equal(await p.locator('article').count(),0);
   assert.match(await p.innerText('#status'), /请刷新/);
   assert.equal(calls.length,before);
   await p.click('#refresh');
-  await p.waitForSelector('article');
+  await p.getByText('下一条').waitFor();
   // Base records stay hidden unless asked for; a day of uploads alone says so.
   const asked = [];
   await p.exposeFunction('asked', args => { asked.push(args); });
@@ -249,7 +312,7 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
   await p.fill('#date','2026-03-08');
   await p.getByText('这一天上传了 3 份数据，还没有处理结果').waitFor();
   assert.equal(await p.locator('article').count(),0);
-  assert.equal(await p.isVisible('#more'),false);
+  assert.equal(await p.isVisible('#retry'),false);
   await p.click('#base');
   await p.getByText('收到了一份位置数据').waitFor();
   assert.equal(await p.innerText('#base'),'显示基础记录');
@@ -265,9 +328,6 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
       ? {items:[note],next_cursor:null,skipped:1} : {items:[],next_cursor:'deeper',skipped:50};
   }, record('n','note','找到了'));
   await p.click('#refresh');
-  await p.getByText('这一段只有基础记录').waitFor();
-  assert.equal(await p.innerText('#more'),'继续查找更早的记录');
-  await p.click('#more');
   await p.getByText('找到了').waitFor();
   assert.equal(await p.innerText('#status'),'已读到最早一条');
   // An empty page with a cursor and nothing hidden is still malformed.

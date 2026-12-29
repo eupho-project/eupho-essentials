@@ -94,7 +94,7 @@ article:has(button:not([hidden])) { cursor: pointer; }
 footer { padding: 22px 0 36px; text-align: center; font-size: .875rem; color: var(--soft); }
 #feed:empty + footer { padding-top: 18vh; }
 footer button { margin-top: 10px; padding: 9px 14px; color: var(--green); }
-#more { background: var(--wash); }
+#retry { background: var(--wash); }
 
 @media (max-width: 720px) {
   nav { gap: 0 4px; padding-block: 6px; font-size: .8125rem; }
