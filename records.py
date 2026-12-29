@@ -6,13 +6,20 @@ It selects the Core binding, enforces the parent deadline and maps RPC rejection
 
 from datetime import datetime, timedelta
 
+# Base records are hidden by default. Core can only include types, not exclude
+# one, so they are dropped here. A page of nothing else is followed by the next
+# one, up to this many Core pages per call.
+SCAN_PAGES = 5
+
 
 class Rejected(Exception):
     """A stable rejection code, never the upstream payload."""
 
 
 def _filter(arguments):
-    if not isinstance(arguments, dict) or arguments.keys() - {'start', 'end', 'cursor'}:
+    if not isinstance(arguments, dict) or arguments.keys() - {'start', 'end', 'cursor', 'base'}:
+        raise Rejected('invalid-input')
+    if type(arguments.get('base', False)) is not bool:
         raise Rejected('invalid-input')
     query = {'time_match': 'starts_in', 'order': 'desc', 'limit': 10}
     if 'start' in arguments or 'end' in arguments:
@@ -48,6 +55,9 @@ def _reading_view(record):
 async def browse(arguments, *, parent_id, user_context, call_core):
     """Return one page. Only `arguments` comes from the WebView.
 
+    Base records are left out unless `arguments['base']` is true; `skipped`
+    counts the ones left out by this call.
+
     `call_core` is a trusted, bound Tenon call; it raises Rejected(code) on failure.
     `parent_id` and `user_context` are from the active, authorized Core invocation.
     """
@@ -55,6 +65,22 @@ async def browse(arguments, *, parent_id, user_context, call_core):
             not isinstance(user_context, str) or not user_context.strip()):
         raise Rejected('permission-denied')
     query = _filter(arguments)
+    base = arguments.get('base', False)
+    items, skipped = [], 0
+    for _ in range(SCAN_PAGES):
+        rows, cursor = await _page(query, parent_id, user_context, call_core)
+        kept = [r for r in rows if base or r['type'] != 'base']
+        skipped += len(rows) - len(kept)
+        items += kept
+        if items or cursor is None:
+            break
+        query['cursor'] = cursor
+    # Nothing to show but a cursor left: the page may keep looking from there.
+    return {'items': items, 'next_cursor': cursor, 'skipped': skipped}
+
+
+async def _page(query, parent_id, user_context, call_core):
+    """One validated Core page as reading views. May shrink `query['limit']`."""
     while True:
         try:
             page = await call_core(
@@ -77,4 +103,4 @@ async def browse(arguments, *, parent_id, user_context, call_core):
     if cursor is not None and (not isinstance(cursor, str) or not 0 < len(cursor) <= 256
                                or not rows or cursor == query.get('cursor')):
         raise Rejected('invalid-page')
-    return {'items': [_reading_view(r) for r in rows], 'next_cursor': cursor}
+    return [_reading_view(r) for r in rows], cursor

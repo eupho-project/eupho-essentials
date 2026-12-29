@@ -188,7 +188,7 @@ class ModuleTests(unittest.IsolatedAsyncioTestCase):
             row = dict(id='r', type='note', content=user, started_at='2026-01-02T03:00:00Z', ended_at=None)
             self.send(id=pending[user], result={'items': [dict(row, data='private')], 'next_cursor': None})
             self.assertEqual(await self.result(key), {
-                'status': 200, 'body': {'items': [row], 'next_cursor': None},
+                'status': 200, 'body': {'items': [row], 'next_cursor': None, 'skipped': 0},
             })
 
     async def test_rejects_unexported_and_untrusted_calls(self):
