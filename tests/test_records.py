@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock
 
-from records import Rejected, browse
+from records import Rejected, browse, record_types
 
 
 class ReaderTests(unittest.IsolatedAsyncioTestCase):
@@ -17,6 +17,42 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
 
     def filters(self):
         return [call.kwargs['arguments']['filter'] for call in self.rpc.await_args_list]
+
+    async def catalog(self, args):
+        return await record_types(args, parent_id=17, user_context='active', call_core=self.rpc)
+
+    async def test_catalog_pages_and_select_all(self):
+        kinds = [f'kind_{i:03d}' for i in range(101)]
+        self.rpc.side_effect = [
+            {'items': kinds[:100], 'next_cursor': 'catalog-next'},
+            {'items': kinds[100:], 'next_cursor': None},
+            {'items': [], 'next_cursor': None},
+        ]
+        first = await self.catalog({})
+        second = await self.catalog({'cursor': first['next_cursor']})
+        await self.read({'types': first['items'] + second['items']})
+        self.assertEqual(self.filters()[:2], [{'limit': 100}, {'limit': 100, 'cursor': 'catalog-next'}])
+        self.assertEqual(self.filters()[2]['type'], kinds)
+        self.assertNotIn('cursor', self.filters()[2])
+
+    async def test_catalog_rejects_untrusted_inputs_and_missing_identity(self):
+        for args in [None, {'user_id': 9}, {'user_context': 'x'}, {'limit': 99}, {'start': 'x'},
+                     {'types': ['base']}, {'cursor': ''}, {'cursor': 1}, {'cursor': 'x' * 385}]:
+            with self.assertRaisesRegex(Rejected, 'invalid-input'):
+                await self.catalog(args)
+        with self.assertRaisesRegex(Rejected, 'permission-denied'):
+            await record_types({}, parent_id=17, user_context='', call_core=self.rpc)
+        self.rpc.assert_not_awaited()
+
+    async def test_invalid_catalog_is_not_an_empty_catalog(self):
+        self.assertEqual(await self.catalog({}), {'items': [], 'next_cursor': None})
+        for page in [{}, {'items': ['x']}, {'items': [], 'next_cursor': 'x'},
+                     {'items': ['a'], 'next_cursor': 'same'}, {'items': ['a', 'a'], 'next_cursor': None},
+                     {'items': ['b', 'a'], 'next_cursor': None}, {'items': ['<tag>'], 'next_cursor': None},
+                     {'items': [1], 'next_cursor': None}, {'items': ['a'] * 101, 'next_cursor': None}]:
+            self.rpc.return_value = page
+            with self.assertRaisesRegex(Rejected, 'invalid-page'):
+                await self.catalog({'cursor': 'same'})
 
     async def test_default_full_page_excludes_base_before_paging(self):
         rows = [self.row(i, 'future_type') for i in range(100)]
@@ -52,7 +88,7 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
                      {'start': 'today'}, {'start': '2026-02-01T16:00:00Z', 'end': '2026-02-03T16:00:00Z'}]:
             with self.assertRaisesRegex(Rejected, 'invalid-input'):
                 await self.read(args)
-        for kinds in [None, [], 'speech', [True], [{}], ['a'] * 101, ['a' * 65],
+        for kinds in [None, [], 'speech', [True], [{}], ['a' * 65],
                       ['new.type'], ['XX'], ['a__b'], [''], ['a', 'b ']]:
             with self.assertRaisesRegex(Rejected, 'invalid-input'):
                 await self.read({'types': kinds})

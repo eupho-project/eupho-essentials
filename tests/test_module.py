@@ -20,7 +20,7 @@ MODULE, = SPEC['modules']
 CALLER = {'module': 'eupho.core.main', 'instance': 'test-core'}
 VIEW = {'service': 'eupho.context', 'revision': 1, 'bindings': [
     {'id': 'other', 'provider': 'other.package.main', 'version': '3.0'},
-    {'id': 'core', 'provider': CALLER['module'], 'version': '3.0'},
+    {'id': 'core', 'provider': CALLER['module'], 'version': '3.2'},
 ]}
 WEB = ['index.html', 'reader.css', 'reader.js']
 
@@ -32,7 +32,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(MODULE['name'], '记录')
         self.assertIs(MODULE['pipe'], True)
         self.assertEqual(MODULE['provides'], {'eupho.app': ['3.0']})
-        self.assertEqual(MODULE['requires'], [{'service': 'eupho.context', 'version': '3.0', 'optional': False}])
+        self.assertEqual(MODULE['requires'], [{'service': 'eupho.context', 'version': '3.2', 'optional': False}])
         self.assertEqual(MODULE['command'], ['./launch'])
         self.assertTrue(os.access(ROOT / 'launch', os.X_OK))
         self.assertCountEqual(package['files'], [
@@ -118,7 +118,10 @@ class ModuleTests(unittest.IsolatedAsyncioTestCase):
     async def test_frontend(self):
         self.invoke(2, 'describe', {})
         desc = await self.result(2)
-        self.assertEqual(desc['exports'], {'browse': {'permissions': ['records.read']}})
+        self.assertEqual(desc['exports'], {
+            'browse': {'permissions': ['records.read']},
+            'record_types': {'permissions': ['records.read']},
+        })
         self.assertEqual(desc['requested_permissions'], ['records.read'])
         self.assertEqual(list(desc['frontend']), ['default'])
         self.invoke(3, 'get_frontend', {'entry': 'default', 'pipe_id': 'archive'})
@@ -191,6 +194,26 @@ class ModuleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.result(key), {
                 'status': 200, 'body': {'items': [row], 'next_cursor': None, 'skipped': 0},
             })
+
+    async def test_catalog_uses_current_invocation(self):
+        self.invoke(11, 'call', call('alice', method='record_types', input={'cursor': 'after'}))
+        request = await self.read()
+        params = request['params']
+        self.assertEqual(params['binding'], 'core')
+        self.assertEqual(params['method'], 'read_record_types')
+        self.assertEqual(params['parent_id'], 11)
+        self.assertEqual(params['arguments'], {
+            'user_context': 'grant-alice', 'filter': {'limit': 100, 'cursor': 'after'},
+        })
+        self.send(id=request['id'], result={'items': ['weather'], 'next_cursor': None, 'private': 'secret'})
+        self.assertEqual(await self.result(11), {
+            'status': 200, 'body': {'items': ['weather'], 'next_cursor': None},
+        })
+        self.invoke(12, 'call', call('bob', method='record_types'))
+        request = await self.read()
+        self.assertEqual(request['params']['arguments'], {'user_context': 'grant-bob', 'filter': {'limit': 100}})
+        self.send(id=request['id'], error={'code': -32020, 'message': 'secret', 'data': {'type': 'permission-denied'}})
+        self.assertEqual((await self.result(12))['error']['code'], 'permission-denied')
 
     async def test_filtered_full_page(self):
         self.invoke(17, 'call', call('alice', input={'types': ['location', 'speech']}))
