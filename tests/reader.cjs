@@ -40,21 +40,19 @@ async function checkThemes(page) {
         root.style.setProperty('--eupho-font-size-body', '26px');
         window.eupho.dispatchEvent(new Event('themechange'));
         const style = selector => getComputedStyle(document.querySelector(selector));
+        const ctx = document.createElement('canvas').getContext('2d');
+        const rgb = value => {
+          ctx.fillStyle = value;
+          ctx.fillRect(0,0,1,1);
+          return Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3).join(',');
+        };
         return {
-          bg:getComputedStyle(root).backgroundColor,
-          contour:(() => {
-            const ctx = document.createElement('canvas').getContext('2d');
-            ctx.fillStyle = style('.tides path').stroke;
-            ctx.fillRect(0,0,1,1);
-            return Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3).join(',');
-          })(),
-          labels:['ambient','note','location'].map(type => style(`.${type} strong`).color),
-          sizes:['h2 small','.time','.time small'].map(s => parseFloat(style(s).fontSize)),
+          bg:rgb(getComputedStyle(root).backgroundColor),
+          labels:['[data-kind=ambient] p','[data-kind=note] p','[data-kind=location] p','[data-kind=speech] p','#weekday','h3','.detail'].map(s => rgb(style(s).color)),
+          sizes:['#weekday','.time','.time small'].map(s => parseFloat(style(s).fontSize)),
           width:root.scrollWidth
         };
       }, host);
-      const relief = contrast(result.contour, result.bg);
-      assert.ok(relief > 1 && relief < 1.5, `${system}/${host} background contrast: ${relief}`);
       const ratios = result.labels.map(c => contrast(c, result.bg));
       assert.ok(ratios.every(x => x >= 4.5), `${system}/${host} contrast: ${ratios}`);
       assert.ok(result.sizes.every(x => x >= 20), `26px body: ${result.sizes}`);
@@ -69,29 +67,31 @@ async function checkThemes(page) {
     const bounds = await page.evaluate(() => {
       const main = document.querySelector('main');
       return [main.scrollWidth - main.clientWidth, document.body.scrollWidth - innerWidth,
-        Math.min(...Array.from(document.querySelectorAll('.entry p'), el => el.clientWidth))];
+        Math.min(...Array.from(document.querySelectorAll('.entry p'), el => el.clientWidth)),
+        Array.from(document.querySelectorAll('.entry p')).every(p => p.scrollWidth <= p.clientWidth + 1)];
     });
     assert.deepEqual(bounds.slice(0,2),[0,0],`horizontal overflow: ${width}`);
-    assert.ok(bounds[2] >= 180,`narrow body: ${bounds[2]}px @${width}`);
+    assert.ok(Number.isFinite(bounds[2]) && bounds[2] >= 180,`narrow body: ${bounds[2]}px @${width}`);
+    assert.ok(bounds[3],`clipped text @${width}`);
   }
   await page.setViewportSize({width:1024,height:768});
-  for (const selector of ['.time','.time small','h2 small','#picked','#category-label']) {
+  for (const selector of ['.time','.time small','#weekday','#picked','#category-label']) {
     const size = await page.locator(selector).first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
     assert.ok(size >= 19, `${selector} did not scale: ${size}`);
   }
-  assert.equal(await page.locator('.tides').getAttribute('aria-hidden'),'true');
-  assert.equal(await page.locator('.tides').evaluate(el => getComputedStyle(el).pointerEvents),'none');
+  assert.equal(await page.locator('#shore').getAttribute('aria-hidden'),'true');
+  assert.equal(await page.locator('#shore').evaluate(el => getComputedStyle(el).pointerEvents),'none');
   await page.emulateMedia({forcedColors:'active'});
-  assert.equal(await page.isVisible('.tides'),false);
+  assert.equal(await page.isVisible('#shore'),false);
   await page.emulateMedia({forcedColors:'none'});
-  console.log('OK: OS × host theme, label and background contrast, forced colors, large weekday and times');
+  console.log('OK: OS × host theme, reading contrast, forced colors, large weekday and times');
 }
 
 async function checkScrolling(page) {
   // Hold the next page open while more scroll events arrive, then fail it once.
   await page.addInitScript(() => {
     const items = Array.from({length: 10}, (_, i) => ({
-      id:String(i), type:'note', content:`记录 ${i}`, started_at:'2026-03-08T14:00:00Z', ended_at:null,
+      id:String(i), type:'note', content:`记录 ${i}`, started_at:`2026-03-08T14:0${9-i}:00Z`, ended_at:null,
     }));
     window.pages = [];
     window.eupho = Object.assign(new EventTarget(), {
@@ -101,7 +101,7 @@ async function checkScrolling(page) {
         if (!args.cursor) return {items, next_cursor:'second'};
         return new Promise((resolve,reject) => {
           window.failPage = () => reject(new Error('offline'));
-          window.nextPage = () => resolve({items:[{...items[0],id:'last'}], next_cursor:null});
+          window.nextPage = () => resolve({items:[{...items.at(-1),id:'last',started_at:'2026-03-08T13:59:00Z'}], next_cursor:null});
         });
       }
     });
@@ -182,12 +182,12 @@ async function checkFilters(page) {
   await page.fill('#date','2026-03-08');
   await page.getByText('第 0 条').waitFor();
   await page.click('#categories');
-  await page.getByLabel('new_type').waitFor();
+  await page.getByLabel('new_type',{exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(() => window.catalogQueries),[{}, {cursor:'catalog-next'}]);
   assert.deepEqual(await page.locator('#choices input').evaluateAll(nodes => nodes.map(n => n.value)),
                    ['location','new_type','note','speech']);
-  await page.getByLabel('语音转写').check();
-  await page.getByLabel('位置',{exact:true}).check();
+  await page.getByLabel('speech',{exact:true}).check();
+  await page.getByLabel('location',{exact:true}).check();
   await page.click('#apply-types');
   await page.getByText('第 100 条').waitFor();
   assert.equal(await page.locator('article').count(),100);
@@ -196,28 +196,27 @@ async function checkFilters(page) {
   await page.getByText('第 101 条').waitFor();
   assert.equal(await page.locator('article').count(),101);
   assert.equal(await page.locator('h3').count(),1);
-  assert.match(await page.innerText('.caption'),/101 条/);
-  assert.equal(await page.locator('.score svg path.compact').count(),2);
-  assert.equal(await page.locator('.track path').count(),101);
-  assert.equal(await page.locator('.time b').first().innerText(),':00');
-  assert.match(await page.locator('.time').first().getAttribute('aria-label'),/22:00:00/);
+  assert.match(await page.locator('#total').textContent(),/101 条/);
+  assert.equal(await page.isVisible('#seek'),false);
+  await page.locator('article button').first().click();
+  assert.match(await page.innerText('.time'),/22:00:00/);
   const [,day,first,next] = await page.evaluate(() => window.queries);
   assert.ok(day.start && day.end);
   assert.deepEqual(first,{...day,types:['location','speech']});
   assert.deepEqual(next,{...first,cursor:'next'});
   await page.click('#categories');
   await page.getByRole('button',{name:'全选'}).click();
-  assert.equal(await page.getByLabel('new_type').isChecked(),true);
+  assert.equal(await page.getByLabel('new_type',{exact:true}).isChecked(),true);
   await page.getByRole('button',{name:'清空'}).click();
   assert.equal(await page.locator('#choices :checked').count(),0);
-  await page.getByLabel('随记').check();
+  await page.getByLabel('note',{exact:true}).check();
   await page.click('#apply-types');
   assert.deepEqual(await page.evaluate(() => window.queries.at(-1)),{...day,types:['note']});
   await page.click('#clear-types');
   await page.getByText('第 0 条').waitFor();
   await page.evaluate(() => window.finishOld());
   assert.deepEqual(await page.evaluate(() => window.queries.at(-1)),day);
-  assert.equal(await page.locator('article.note').count(),0);
+  assert.equal(await page.locator('article[data-kind=note]').count(),0);
   // An empty catalog must not be populated from local labels, the current feed or old choices.
   await page.evaluate(() => { window.catalog = () => ({items:[],next_cursor:null}); });
   await page.click('#categories');
@@ -270,6 +269,53 @@ async function checkFilters(page) {
   console.log('OK: Core-only catalog, 100+1 pages, empty, retry, close and revoke during load');
 }
 
+async function checkOpenTypes(page) {
+  await page.setViewportSize({width:320,height:640});
+  const name = 'outside_' + 'z'.repeat(56);
+  await page.addInitScript(type => {
+    const row = (id,sec,kind = type) => ({id,type:kind,content:`原文 ${id}`,
+      started_at:`2026-04-12T08:15:${sec}Z`,ended_at:null});
+    window.eupho = Object.assign(new EventTarget(), {
+      ready() {},
+      call(method,args) {
+        if (method === 'record_types') return {items:[type,'water_v7'],next_cursor:null};
+        if (args.types) return {items:[row('a',58)],next_cursor:null};
+        return args.cursor ? {items:[row('b',58),row('c',58,'water_v7'),row('d',55,'water_v7'),row('e',42,'water_v7')],next_cursor:null}
+          : {items:[row('a',58)],next_cursor:'next'};
+      }
+    });
+  }, name);
+  await page.goto(web);
+  await page.getByText('已读到最早一条').waitFor();
+  assert.equal(await page.locator('article').count(),5);
+  assert.equal(await page.locator('details').count(),1);
+  assert.equal(await page.locator('.reply').count(),1);
+  assert.equal(await page.locator('summary small').innerText(),'2 条');
+  const mark = await page.locator('summary svg').first().evaluate(el => el.outerHTML);
+  await page.locator('summary').press('Enter');
+  assert.deepEqual(await page.locator('.member p').allInnerTexts(),['原文 a','原文 b']);
+  assert.deepEqual(await page.locator('.member strong').allInnerTexts(),[name,name]);
+  assert.ok(await page.locator('main').evaluate(el => el.scrollWidth === el.clientWidth));
+  await page.click('#categories');
+  assert.equal(await page.locator('#choices svg').first().evaluate(el => el.outerHTML), mark);
+  await page.getByLabel(name,{exact:true}).check();
+  await page.click('#apply-types');
+  assert.equal(await page.innerText('#category-label'),name);
+  assert.equal(await page.locator('article svg').evaluate(el => el.outerHTML), mark);
+  await page.locator('article button').press('Space');
+  assert.equal(await page.innerText('article strong'),name);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  assert.equal(await page.locator('.detail').evaluate(el => getComputedStyle(el).animationName),'none');
+  await page.evaluate(() => window.eupho.dispatchEvent(new Event('permissionchange')));
+  assert.equal(await page.locator('#feed').textContent(),'');
+  assert.equal(await page.locator('#number').getAttribute('datetime'),null);
+  assert.equal(await page.locator('#dial').getAttribute('aria-valuetext'),null);
+  assert.equal(await page.locator('#marks').getAttribute('d'),null);
+  assert.equal(await page.isVisible('#calendar'),false);
+  await page.close();
+  console.log('OK: open-ended types, simultaneous records across pages, keyboard details, reduced motion and index reset');
+}
+
 async function run(browser) {
   const errors = [];
   async function open(timezoneId = 'Asia/Shanghai') {
@@ -281,6 +327,7 @@ async function run(browser) {
   }
   await checkScrolling(await open());
   await checkFilters(await open());
+  await checkOpenTypes(await open());
   const page = await open();
   for (const [width, height] of [[1280,870],[390,844],[320,640]]) {
     await page.setViewportSize({width,height});
@@ -290,45 +337,58 @@ async function run(browser) {
     if (width > 720) await page.getByText('已读到最早一条').waitFor();
     const expand = page.getByRole('button',{name:'展开全文'}).first();
     await expand.waitFor();
-    assert.equal(await page.locator('aside, h1, header, .brand, .scene').count(), 0);
-    assert.equal(await page.locator('h2 .score').count(), 4);
-    assert.ok(await page.locator('h2').first().getAttribute('aria-label'));
-    assert.equal(await page.locator('.time b').first().innerText(),':00');
+    assert.equal(await page.locator('section').count(),4);
+    assert.equal(await page.innerText('#weekday').then(text => text.startsWith('今天')),true);
+    assert.equal(await page.locator('#dial').getAttribute('max'),'4');
     const layout = await page.evaluate(() => {
       const rect = sel => document.querySelector(sel).getBoundingClientRect();
       return {
-        type:rect('article strong'), time:rect('article time b'), text:rect('article p'),
-        duration:rect('article small'), stamp:rect('h3'),
-        row:rect('.location'), long:rect('.note p').height,
-        line:parseFloat(getComputedStyle(document.querySelector('.note p')).lineHeight),
+        type:rect('article button'), text:rect('article p'), stamp:rect('h3'), second:rect('.second'),
+        landscape:rect('#shore'), feed:rect('main'),
+        row:rect('[data-kind=location]'), long:rect('[data-kind=note] p').height,
+        line:parseFloat(getComputedStyle(document.querySelector('[data-kind=note] p')).lineHeight),
       };
     });
     assert.ok(Math.abs(layout.long - layout.line * 2) < 2);
+    assert.ok(layout.type.right <= layout.text.left);
+    assert.ok(layout.row.height <= 50, `row too tall: ${layout.row.height}`);
     if (width > 720) {
-      assert.ok(layout.stamp.right <= layout.time.left);
-      assert.ok(layout.time.right <= layout.duration.left && layout.duration.right <= layout.type.left);
-      assert.ok(layout.type.right <= layout.text.left);
-      assert.ok(layout.row.height <= 50, `row too tall: ${layout.row.height}`);
+      assert.ok(layout.landscape.right <= layout.feed.left);
+      assert.ok(layout.stamp.left <= layout.second.left && layout.second.right <= layout.type.left);
+      assert.ok(Math.abs(layout.second.top - layout.type.top) < 1);
+      assert.equal(await page.innerText('.second'),':00');
+      assert.ok(layout.stamp.bottom <= layout.type.top);
     } else {
-      assert.ok(layout.time.right <= layout.type.left && layout.text.top >= layout.type.bottom);
+      assert.ok(layout.landscape.bottom <= layout.feed.top);
+      assert.ok(layout.stamp.bottom <= layout.type.top);
+      if (width >= 352) {
+        assert.ok(layout.second.width > 0 && layout.second.right <= layout.type.left);
+        assert.ok(layout.text.width > width * .75);
+      } else {
+        assert.equal(layout.second.width,0);
+        assert.ok(layout.text.width > width * .8);
+      }
     }
     if (process.env.CAPTURE && width !== 320) {
       await page.screenshot({path:`dist/reader-${width}.png`});
     }
-    await page.locator('.note p').first().click();
-    assert.ok(await page.locator('.note p').first().evaluate(el => el.clientHeight) > layout.long);
+    await page.locator('[data-kind=note] p').first().click();
+    assert.ok(await page.locator('[data-kind=note] p').first().evaluate(el => el.clientHeight) > layout.long);
     await page.getByRole('button',{name:'收起'}).click();
+    await page.locator('#dial').press('End');
     await page.locator('main').evaluate(main => { main.scrollTop = main.scrollHeight; });
     await page.getByText('已读到最早一条').waitFor();
     assert.equal(await count(), 12);
     assert.equal(await page.locator('h2').count(), 4);
     assert.equal(await page.locator('section').count(), 4);
-    const pinned = await page.evaluate(() => {
-      const main = document.querySelector('main');
-      main.scrollTop = 60;
-      return main.scrollTop > 0 && document.querySelector('h2').getBoundingClientRect().top === main.getBoundingClientRect().top;
-    });
-    assert.ok(pinned);
+    await page.locator('main').evaluate(main => { main.scrollTop = 0; });
+    await page.waitForFunction(() => document.querySelector('#position').textContent === '14:32');
+    const pinned = await page.locator('#calendar').boundingBox();
+    await page.locator('#dial').press('ArrowLeft');
+    await page.waitForFunction(() => document.querySelector('#position').textContent === '13:46');
+    assert.deepEqual(await page.locator('#calendar').boundingBox(), pinned);
+    assert.ok(await page.evaluate(() => Math.abs(document.querySelectorAll('.passage')[1].getBoundingClientRect().top -
+      document.querySelector('main').getBoundingClientRect().top) < 1));
     await page.click('#today');
     assert.equal(await page.locator('main').evaluate(el => el.scrollTop), 0);
     assert.equal(await count(), 5);
@@ -345,9 +405,9 @@ async function run(browser) {
       const style = getComputedStyle(label);
       return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderRadius === '0px';
     })));
-    await page.getByLabel('位置',{exact:true}).uncheck();
+    await page.getByLabel('location',{exact:true}).uncheck();
     assert.equal(await toggle.innerText(),'全选');
-    await page.getByLabel('位置',{exact:true}).check();
+    await page.getByLabel('location',{exact:true}).check();
     assert.equal(await toggle.innerText(),'清空');
     await page.click('#apply-types');
     assert.equal(await count(), 6);
@@ -363,11 +423,11 @@ async function run(browser) {
     await page.click('#refresh');
     assert.equal(await count(),12);
     await page.click('#categories');
-    await page.getByLabel('语音转写').check();
-    await page.getByLabel('位置',{exact:true}).check();
+    await page.getByLabel('speech',{exact:true}).check();
+    await page.getByLabel('location',{exact:true}).check();
     await page.click('#apply-types');
     assert.equal(await count(),7);
-    assert.equal(await page.locator('article:not(.speech):not(.location)').count(),0);
+    assert.equal(await page.locator('article:not([data-kind=speech]):not([data-kind=location])').count(),0);
     await page.click('#today');
     assert.equal(await count(),3);
     await page.click('#categories');
@@ -378,10 +438,10 @@ async function run(browser) {
     await page.click('#categories');
     await toggle.click();
     await toggle.click();
-    await page.getByLabel('基础记录',{exact:true}).check();
+    await page.getByLabel('base',{exact:true}).check();
     await page.click('#apply-types');
     assert.equal(await count(),1);
-    assert.equal(await page.locator('article.base').count(),1);
+    assert.equal(await page.locator('article[data-kind=base]').count(),1);
     await page.fill('#date','2000-01-01');
     assert.equal(await page.innerText('#status'),'没有符合所选类别的记录');
     await page.click('#clear-types');
@@ -439,7 +499,8 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
   await p.getByText('下一条').waitFor();
   assert.equal(await p.locator('article').count(),2);
   assert.equal(await p.locator('h2').count(),1);
-  assert.match(await p.innerText('article time small'),/3月9日 00:20/);
+  await p.locator('article button').last().click();
+  assert.match(await p.innerText('article.open time'),/3月9日 00:20/);
   const day = {start:'2026-03-08T05:00:00.000Z', end:'2026-03-09T04:00:00.000Z'};
   assert.deepEqual(calls,[{},{cursor:'page-two'},day,{...day,cursor:'page-two'}]);
   console.log('OK: WebView → business method → simulated Core, DST, unknown type, plain text, duplicate ID');
@@ -511,7 +572,7 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
   assert.equal(await p.locator('article').count(),0);
   assert.equal(await p.isVisible('#retry'),false);
   await p.click('#categories');
-  await p.getByLabel('基础记录',{exact:true}).check();
+  await p.getByLabel('base',{exact:true}).check();
   await p.click('#apply-types');
   await p.getByText('收到了一份位置数据').waitFor();
   assert.deepEqual(asked.at(-1),{...day,types:['base']});
