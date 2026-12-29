@@ -16,7 +16,8 @@
   const main = document.querySelector('main');
   let selected = '', generation = 0, cursor = null;
   let lastDay = '', filter = {}, showBase = false, hidden = 0;
-  const seen = new Set(), cursors = new Set();
+  const seen = new Set(), cursors = new Set(), discovered = new Set();
+  let selectedTypes = [];
 
   $('all').onclick = () => select('');
   $('today').onclick = () => select(key(new Date()));
@@ -36,14 +37,15 @@
     $('date').parentNode.classList.toggle('active', !!date && !today);
     $('date').value = date;
     $('picked').textContent = date && !today ? dateLabel(new Date(date+'T12:00:00')) : '选日期';
-    filter = {};
+    filter = selectedTypes.length ? {types: selectedTypes} : showBase ? {base:true} : {};
     if (date) {
       // 以设备自然日划分；次日零点不一定在 24 小时后。
       const start = new Date(date+'T00:00:00');
       const end = new Date(date+'T12:00:00');
       end.setDate(end.getDate()+1);
       end.setHours(0,0,0,0);
-      filter = {start: start.toISOString(), end: end.toISOString()};
+      filter.start = start.toISOString();
+      filter.end = end.toISOString();
     }
     clear();
     main.scrollTop = 0;
@@ -57,6 +59,58 @@
     ['note', ['随记','M5 19l1-5L17 3l4 4-11 11-5 1Zm10-14 4 4M13 20h8']],
     ['base', ['基础记录','M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h5']]
   ]);
+  const panel = $('category-panel');
+  const typeName = kind => types.get(kind)?.[0] ?? kind;
+  function updateTypes(kinds) {
+    selectedTypes = kinds;
+    const active = kinds.length > 0;
+    const summary = kinds.map(typeName).join('、');
+    $('category-label').textContent = !active ? '类别' : kinds.length <= 2 ? summary : `已选 ${kinds.length} 类`;
+    $('categories').title = summary;
+    $('categories').classList.toggle('active', active);
+    $('clear-types').hidden = !active;
+    // While filtering, base is an explicit choice, not an extra type added to the selection.
+    $('base').hidden = active;
+  }
+  function updateDraft() {
+    const count = $('choices').querySelectorAll(':checked').length;
+    $('apply-types').textContent = count ? `应用 (${count})` : '不限类别';
+    $('apply-types').disabled = count > 100;
+    $('reset-types').disabled = !count;
+    $('category-hint').textContent = count > 100 ? '最多选择 100 个类别。' : '可多选，只显示所选类别的记录。';
+  }
+  $('categories').onclick = () => {
+    const available = new Set([...types.keys(), ...discovered]);
+    $('choices').replaceChildren();
+    for (const kind of available) {
+      const label = node('label');
+      const input = node('input');
+      input.type = 'checkbox';
+      input.value = kind;
+      input.checked = selectedTypes.includes(kind);
+      label.append(input, typeName(kind));
+      $('choices').append(label);
+    }
+    updateDraft();
+    panel.showModal();
+  };
+  $('choices').onchange = updateDraft;
+  $('reset-types').onclick = () => {
+    for (const input of $('choices').querySelectorAll('input')) input.checked = false;
+    updateDraft();
+  };
+  $('cancel-types').onclick = () => panel.close();
+  $('apply-types').onclick = () => {
+    const kinds = Array.from($('choices').querySelectorAll(':checked'), input => input.value);
+    panel.close();
+    updateTypes(kinds);
+    select(selected);
+  };
+  $('clear-types').onclick = () => {
+    updateTypes([]);
+    select(selected);
+  };
+
   function icon(path) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
     svg.setAttribute('viewBox','0 0 24 24');
@@ -138,12 +192,13 @@
   }
   function validPage(page) {
     const nonempty = s => typeof s === 'string' && s.length > 0;
-    return Array.isArray(page?.items) && page.items.length <= 20 &&
+    return Array.isArray(page?.items) && page.items.length <= 100 &&
       (page.skipped === undefined || (Number.isInteger(page.skipped) && page.skipped >= 0)) &&
-      // 一页全是被隐藏的基础记录时，可以没有条目但仍有游标。
+      (page.at_least === undefined || typeof page.at_least === 'boolean') &&
       (page.next_cursor === null || (nonempty(page.next_cursor) && !cursors.has(page.next_cursor) &&
         (page.items.length > 0 || page.skipped > 0))) &&
       page.items.every(r => nonempty(r?.id) && nonempty(r.content) && nonempty(r.type) &&
+        (!selectedTypes.length || selectedTypes.includes(r.type)) &&
         nonempty(r.started_at) && Number.isFinite(Date.parse(r.started_at)) &&
         (r.ended_at === null || (nonempty(r.ended_at) && Number.isFinite(Date.parse(r.ended_at)))));
   }
@@ -159,7 +214,7 @@
     try {
       if (!bridge?.call || !bridge.addEventListener || !bridge.ready) throw {code:'no-bridge'};
       const page = await Promise.race([
-        bridge.call('browse', {...filter, ...(showBase && {base:true}), ...(cursor && {cursor})}),
+        bridge.call('browse', {...filter, ...(cursor && {cursor})}),
         new Promise((_,reject) => { timer = setTimeout(reject,12000); })
       ]);
       if (current !== generation) return;
@@ -170,6 +225,9 @@
       for (const item of page.items) {
         if (seen.has(item.id)) continue;
         seen.add(item.id);
+        if (!types.has(item.type) && item.type.length <= 64 && /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(item.type)) {
+          discovered.add(item.type);
+        }
         const start = new Date(item.started_at);
         if (lastDay !== key(start)) {
           lastDay = key(start);
@@ -188,10 +246,11 @@
       // 基础记录每份上传一条。只有它们时说明数据收到了，但还没有处理结果。
       status.textContent = cursor ? (seen.size ? '' : '正在查找更早的记录…')
         : seen.size ? '已读到最早一条'
-        : hidden ? `${selected ? '这一天上传了' : '已上传'} ${hidden} 份数据，还没有处理结果`
+        : selectedTypes.length ? '没有符合所选类别的记录'
+        : hidden ? `${selected ? '这一天上传了' : '已上传'}${page.at_least ? '至少' : ''} ${hidden} 份数据，还没有处理结果`
         : selected ? '这一天没有记录' : '还没有记录';
       if (cursor) {
-        // A page of hidden uploads can cover 50 records. Pace scans with no visible progress.
+        // Pace duplicate-only pages when records change between requests.
         nextTimer = setTimeout(() => {
           if (current !== generation) return;
           canContinue = true;
@@ -220,6 +279,13 @@
   $('retry').onclick = load;
   function invalidate() {
     clear();
+    if (panel.open) panel.close();
+    $('choices').replaceChildren();
+    discovered.clear();
+    updateTypes([]);
+    filter = {};
+    showBase = false;
+    $('base').setAttribute('aria-pressed', false);
     $('retry').hidden = true;
     $('refresh').disabled = false;
     $('refresh').hidden = false;

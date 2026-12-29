@@ -182,7 +182,7 @@ class ModuleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(params['parent_id'], key)
             self.assertTrue(0 < params['timeout_ms'] <= 3000)
             self.assertEqual(params['arguments'], {'user_context': f'grant-{user}', 'filter': {
-                'limit': 10, 'order': 'desc', 'time_match': 'starts_in',
+                'limit': 100, 'order': 'desc', 'time_match': 'starts_in', 'exclude_type': ['base'],
             }})
             pending[user] = request['id']
         for key, user in [(28, 'bob'), (17, 'alice')]:
@@ -191,6 +191,17 @@ class ModuleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.result(key), {
                 'status': 200, 'body': {'items': [row], 'next_cursor': None, 'skipped': 0},
             })
+
+    async def test_filtered_full_page(self):
+        self.invoke(17, 'call', call('alice', input={'types': ['location', 'speech']}))
+        request = await self.read()
+        self.assertEqual(request['params']['arguments']['filter'], {
+            'type': ['location', 'speech'], 'limit': 100, 'order': 'desc', 'time_match': 'starts_in',
+        })
+        rows = [dict(id=str(i), type='speech' if i % 2 else 'location', content='示例',
+                     started_at='2026-01-02T03:00:00Z', ended_at=None) for i in range(100)]
+        self.send(id=request['id'], result={'items': rows, 'next_cursor': 'next'})
+        self.assertEqual((await self.result(17))['body'], {'items': rows, 'next_cursor': 'next', 'skipped': 0})
 
     async def test_rejects_unexported_and_untrusted_calls(self):
         for key, (fields, code) in enumerate([
@@ -216,17 +227,18 @@ class ModuleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('frontend', await self.result(18))
 
     async def test_oversize_then_denial_and_rebind(self):
-        self.invoke(17, 'call', call('alice'))
-        for limit, kind in [(10, 'input-too-large'), (5, 'permission-denied')]:
+        for key, kind in [(17, 'input-too-large'), (18, 'permission-denied')]:
+            self.invoke(key, 'call', call('alice'))
             req = await self.read()
-            self.assertEqual(req['params']['parent_id'], 17)
-            self.assertEqual(req['params']['arguments']['filter']['limit'], limit)
+            self.assertEqual(req['params']['parent_id'], key)
+            query = req['params']['arguments']['filter']
+            self.assertEqual(query['limit'], 100)
             self.send(id=req['id'], error={'code': -32020, 'message': 'secret', 'data': {'type': kind}})
-        result = await self.result(17)
-        self.assertNotIn('secret', str(result))
-        self.assertEqual(result['error']['code'], 'permission-denied')
-        self.invoke(18, 'call', call('bob'))
+            result = await self.result(key)
+            self.assertNotIn('secret', str(result))
+            self.assertEqual(result['error']['code'], kind)
+        self.invoke(19, 'call', call('bob'))
         req = await self.read()
         self.send(method='tenon.services_changed', params=dict(VIEW, revision=2, bindings=[]))
         self.send(id=req['id'], result={'items': [], 'next_cursor': None})
-        self.assertEqual((await self.result(18))['error']['code'], 'interrupted')
+        self.assertEqual((await self.result(19))['error']['code'], 'interrupted')

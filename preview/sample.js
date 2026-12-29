@@ -26,13 +26,13 @@
   });
   window.eupho = Object.assign(new EventTarget(), {
     ready() {},
-    async call(method, {start,end,cursor,base}) {
+    async call(method, {start,end,cursor,base,types}) {
       if (method !== 'browse') throw new Error('Unsupported preview method');
-      const rows = items.filter(r => !start || (r.started_at >= start && r.started_at < end));
-      const from = Number(cursor ?? 0), to = from + 10;
-      const page = rows.slice(from,to);
-      const visible = page.filter(r => base || r.type !== 'base');
-      return {items:visible, skipped:page.length-visible.length, next_cursor:to < rows.length ? String(to) : null};
+      const range = items.filter(r => !start || (r.started_at >= start && r.started_at < end));
+      const rows = range.filter(r => types ? types.includes(r.type) : base || r.type !== 'base');
+      const from = Number(cursor ?? 0), to = from + 100;
+      const skipped = !types && !base && !rows.length ? range.length : 0;
+      return {items:rows.slice(from,to), skipped, next_cursor:to < rows.length ? String(to) : null};
     }
   });
 })();
