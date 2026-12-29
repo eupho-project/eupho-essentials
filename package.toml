@@ -1,0 +1,30 @@
+# Adapted from eupho-records 4c3cc8c (Apache-2.0) for the read-only processing App.
+manifest_version = 1
+
+[package]
+namespace = "eupho"
+id = "processing"
+version = "0.1.0"
+files = [
+    "launch", "main.py", "processing.py",
+    "web/index.html", "web/app.js", "web/app.css",
+    "vendor/", "pyproject.toml", "uv.lock", ".python-version", "LICENSE",
+]
+
+[[modules]]
+id = "main"
+name = "处理任务"
+description = "查看自己的处理任务、处理结果、来源原件信息和在线处理器。"
+version = "0.1.0"
+protocol = "1.0"
+pipe = true
+command = ["./launch"]
+startup_timeout_ms = 300000
+
+[modules.provides]
+"eupho.app" = ["3.0"]
+
+[[modules.requires]]
+service = "eupho.context"
+version = "3.1"
+optional = false

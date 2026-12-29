@@ -1,0 +1,9 @@
+# Adapted from eupho-records 4c3cc8c (Apache-2.0); use the SDK pinned by Core 0.18.0.
+[project]
+name = "eupho-processing"
+version = "0.1.0"
+requires-python = "==3.14.8"
+dependencies = ["tenon-module-sdk==0.1.0.dev0"]
+
+[tool.uv.sources]
+tenon-module-sdk = { git = "https://github.com/eupho-project/tenon-host.git", rev = "b2a6767ccabf648ef1b9d20d6e86dabde135858a", subdirectory = "sdk/python" }
