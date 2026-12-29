@@ -4,39 +4,31 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
-  <title>记录 · Eupho</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>记录</title>
   <link rel="stylesheet" href="reader.css">
 </head>
 <body>
-  <aside>
-    <div class="rail">
-      <div class="brand">
-        <svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="13" fill="#306954"/><g stroke="#fff8e4" fill="none" stroke-linecap="round" stroke-width="3"><path d="M9 18v5m6-11v17m6-20v19m6-12v9"/></g><circle cx="31" cy="11" r="3.4" fill="#ffc183"/></svg>
-        Eupho<span>记录</span>
-      </div>
-      <nav aria-label="浏览范围">
-        <button id="all" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5-10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg>全部记录</button>
-        <button id="today" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.3"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19m0-14-1.4 1.4M6.4 17.6 5 19"/></svg>今天</button>
-        <label class="pick mobile"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>选日期<input id="date" type="date" aria-label="选择日期" min="0001-01-01" max="9999-12-31"></label>
-      </nav>
-      <section class="calendar" aria-label="按日期浏览">
-        <div class="month"><strong id="month"></strong>
-          <button id="prev" aria-label="上个月"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
-          <button id="next" aria-label="下个月"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
-        </div>
-        <div id="days"></div>
-      </section>
+  <nav aria-label="浏览范围">
+    <div class="range">
+      <button id="all" aria-pressed="true">全部</button>
+      <button id="today" aria-pressed="false">今天</button>
     </div>
-    <img class="scene" src="shore.svg" alt="">
-  </aside>
-  <main>
-    <header>
-      <h1 id="heading">全部记录</h1>
-      <button id="refresh" aria-label="刷新记录" title="刷新记录"><svg viewBox="0 0 24 24"><path d="M20 10a8.2 8.2 0 1 0-1 7M20 4v6h-6"/></svg></button>
-    </header>
-    <div id="feed" aria-label="记录列表"></div>
-    <footer><p id="status" role="status"></p><button id="more" hidden>加载更早的记录</button><p><button id="base" aria-pressed="false">显示基础记录</button></p></footer>
+    <label class="pick">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>
+      <span id="picked">选日期</span>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+      <input id="date" type="date" aria-label="选择日期" min="0001-01-01" max="9999-12-31">
+    </label>
+    <button id="base" aria-pressed="false">显示基础记录</button>
+  </nav>
+  <main aria-label="记录列表">
+    <div id="feed"></div>
+    <footer>
+      <p id="status" role="status"></p>
+      <button id="more" hidden>加载更早的记录</button>
+      <button id="refresh">重新加载记录</button>
+    </footer>
   </main>
   <script src="reader.js"></script>
 </body>

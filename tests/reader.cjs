@@ -57,7 +57,7 @@ async function checkThemes(page) {
     }
   }
   await page.setViewportSize({width:1024,height:768});
-  for (const selector of ['.time','.time small','h2 small','#days span','#days button']) {
+  for (const selector of ['.time','.time small','h2 small','#picked','#base']) {
     const size = await page.locator(selector).first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
     assert.ok(size >= 19, `${selector} did not scale: ${size}`);
   }
@@ -78,30 +78,54 @@ async function run(browser) {
     await page.setViewportSize({width,height});
     await page.goto(preview);
     const count = () => page.locator('article').count();
-    assert.equal(await count(), 6);
+    assert.equal(await count(), 8);
     assert.equal(await page.locator('h2').count(), 2);
     const expand = page.getByRole('button',{name:'展开全文'}).first();
     await expand.waitFor();
+    assert.equal(await page.locator('aside, h1, header, .brand, .scene').count(), 0);
+    const layout = await page.evaluate(() => {
+      const rect = sel => document.querySelector(sel).getBoundingClientRect();
+      return {
+        type:rect('article strong'), time:rect('article time'), text:rect('article p'),
+        row:rect('.location'), long:rect('.note p').height,
+        line:parseFloat(getComputedStyle(document.querySelector('.note p')).lineHeight),
+      };
+    });
+    assert.ok(Math.abs(layout.long - layout.line * 2) < 2);
+    if (width > 720) {
+      assert.ok(layout.time.right <= layout.type.left && layout.type.right <= layout.text.left);
+      assert.ok(layout.row.height <= 50, `row too tall: ${layout.row.height}`);
+    } else {
+      assert.ok(layout.type.right <= layout.time.left && layout.text.top >= layout.type.bottom);
+    }
     if (process.env.CAPTURE && width !== 320) {
       await page.screenshot({path:`dist/reader-${width}.png`});
     }
-    await expand.click();
+    await page.locator('.note p').first().click();
+    assert.ok(await page.locator('.note p').first().evaluate(el => el.clientHeight) > layout.long);
     await page.getByRole('button',{name:'收起'}).click();
     await page.click('#more');
     assert.equal(await count(), 12);
     assert.equal(await page.locator('h2').count(), 4);
+    assert.equal(await page.locator('section').count(), 4);
+    const pinned = await page.evaluate(() => {
+      const main = document.querySelector('main');
+      main.scrollTop = 60;
+      return main.scrollTop > 0 && document.querySelector('h2').getBoundingClientRect().top === main.getBoundingClientRect().top;
+    });
+    assert.ok(pinned);
     await page.click('#today');
+    assert.equal(await page.locator('main').evaluate(el => el.scrollTop), 0);
     assert.equal(await count(), 5);
-    if (width > 800) {
-      await page.click('#prev');
-      await page.locator('#days button').first().click();
-    } else {
-      await page.fill('#date','2000-01-01');
-    }
+    await page.click('#base');
+    assert.equal(await count(), 6);
+    await page.click('#base');
+    await page.fill('#date','2000-01-01');
+    assert.equal(await page.innerText('#picked'), '2000年1月1日');
     assert.equal(await page.innerText('#status'), '这一天没有记录');
     await page.click('#all');
     await page.click('#refresh');
-    assert.equal(await count(), 6);
+    assert.equal(await count(), 8);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
   await checkThemes(page);
@@ -228,13 +252,13 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
   assert.equal(await p.isVisible('#more'),false);
   await p.click('#base');
   await p.getByText('收到了一份位置数据').waitFor();
-  assert.equal(await p.innerText('#base'),'隐藏基础记录');
+  assert.equal(await p.innerText('#base'),'显示基础记录');
   assert.equal(await p.getAttribute('#base','aria-pressed'),'true');
   assert.equal(asked.at(-1).base,true);
   assert.ok(asked.slice(0,-1).every(args => !('base' in args)));
   await p.click('#base');
   await p.getByText('这一天上传了 3 份数据，还没有处理结果').waitFor();
-  assert.equal(await p.innerText('#base'),'显示基础记录');
+  assert.equal(await p.getAttribute('#base','aria-pressed'),'false');
   // A stretch of base records only: nothing to show yet, but the search can go on.
   await p.evaluate(note => {
     window.browse = async args => args.cursor
