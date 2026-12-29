@@ -13,6 +13,7 @@
   const weekday = '日一二三四五六';
   const dateLabel = d => (d.getFullYear() === new Date().getFullYear() ? '' : `${d.getFullYear()}年`) + `${d.getMonth()+1}月${d.getDate()}日`;
   const bridge = window.eupho;
+  const main = document.querySelector('main');
   let selected = '', generation = 0, cursor = null;
   let lastDay = '', filter = {}, showBase = false, hidden = 0;
   const seen = new Set(), cursors = new Set();
@@ -45,7 +46,7 @@
       filter = {start: start.toISOString(), end: end.toISOString()};
     }
     clear();
-    document.querySelector('main').scrollTop = 0;
+    main.scrollTop = 0;
     load();
   }
 
@@ -109,7 +110,23 @@
     observer.observe(text);
     return row;
   }
+
+  // Only a successful page with a fresh cursor can arm automatic paging.
+  // Recheck after each append, even if the list is still too short to scroll.
+  let canContinue = false, nextTimer;
+  function loadIfNearEnd() {
+    if (!canContinue || document.hidden || !main.clientHeight) return;
+    if (main.scrollHeight - main.scrollTop - main.clientHeight <= 200) load();
+  }
+  main.addEventListener('scroll', loadIfNearEnd, {passive:true});
+  document.addEventListener('visibilitychange', loadIfNearEnd);
+  const layout = new ResizeObserver(loadIfNearEnd);
+  layout.observe(main);
+  layout.observe($('feed'));
+
   function clear() {
+    canContinue = false;
+    clearTimeout(nextTimer);
     generation++;
     observer.disconnect();
     $('feed').replaceChildren();
@@ -131,10 +148,11 @@
         (r.ended_at === null || (nonempty(r.ended_at) && Number.isFinite(Date.parse(r.ended_at)))));
   }
   async function load() {
+    canContinue = false;
     const current = ++generation;
-    const status = $('status'), more = $('more');
-    more.hidden = true;
-    status.textContent = '正在读取…';
+    const status = $('status');
+    $('retry').hidden = true;
+    status.textContent = cursor ? '正在加载更早的记录…' : '正在读取…';
     $('refresh').disabled = true;
     $('refresh').hidden = false;
     let timer;
@@ -146,6 +164,7 @@
       ]);
       if (current !== generation) return;
       if (!validPage(page)) throw new Error('invalid page');
+      const previousCount = seen.size;
       let group = $('feed').lastElementChild;
       const today = key(new Date());
       for (const item of page.items) {
@@ -167,12 +186,18 @@
       if (cursor) cursors.add(cursor);
       hidden += page.skipped ?? 0;
       // 基础记录每份上传一条。只有它们时说明数据收到了，但还没有处理结果。
-      status.textContent = cursor ? (seen.size ? '' : '这一段只有基础记录')
+      status.textContent = cursor ? (seen.size ? '' : '正在查找更早的记录…')
         : seen.size ? '已读到最早一条'
         : hidden ? `${selected ? '这一天上传了' : '已上传'} ${hidden} 份数据，还没有处理结果`
         : selected ? '这一天没有记录' : '还没有记录';
-      more.hidden = !cursor;
-      more.textContent = seen.size ? '加载更早的记录' : '继续查找更早的记录';
+      if (cursor) {
+        // A page of hidden uploads can cover 50 records. Pace scans with no visible progress.
+        nextTimer = setTimeout(() => {
+          if (current !== generation) return;
+          canContinue = true;
+          loadIfNearEnd();
+        }, seen.size === previousCount ? 500 : 0);
+      }
     } catch (error) {
       if (current !== generation) return;
       if (error?.code === 'no-bridge') {
@@ -185,18 +210,17 @@
       } else {
         status.textContent = '暂时无法读取记录';
         $('refresh').hidden = !cursor;
-        more.textContent = '重试';
-        more.hidden = false;
+        $('retry').hidden = false;
       }
     } finally {
       clearTimeout(timer);
       if (current === generation) $('refresh').disabled = false;
     }
   }
-  $('more').onclick = load;
+  $('retry').onclick = load;
   function invalidate() {
     clear();
-    $('more').hidden = true;
+    $('retry').hidden = true;
     $('refresh').disabled = false;
     $('refresh').hidden = false;
     $('status').textContent = '页面已暂停，请刷新记录';
