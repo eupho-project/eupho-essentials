@@ -132,9 +132,17 @@ async function checkFilters(page) {
     const row = (i,type) => ({id:String(i),type,content:`第 ${i} 条`,
       started_at:'2026-03-08T14:00:00Z',ended_at:null});
     window.queries = [];
+    window.catalogQueries = [];
+    window.catalog = args => args.cursor
+      ? {items:['note','speech'],next_cursor:null}
+      : {items:['location','new_type'],next_cursor:'catalog-next'};
     window.eupho = Object.assign(new EventTarget(), {
       ready() {},
       call(method,args) {
+        if (method === 'record_types') {
+          window.catalogQueries.push(args);
+          return window.catalog(args);
+        }
         window.queries.push(args);
         if (!args.types) return {items:[row(0,'new_type')],next_cursor:null};
         if (args.types.includes('note')) return new Promise(resolve => {
@@ -152,6 +160,9 @@ async function checkFilters(page) {
   await page.getByText('第 0 条').waitFor();
   await page.click('#categories');
   await page.getByLabel('new_type').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.catalogQueries),[{}, {cursor:'catalog-next'}]);
+  assert.deepEqual(await page.locator('#choices input').evaluateAll(nodes => nodes.map(n => n.value)),
+                   ['location','new_type','note','speech']);
   await page.getByLabel('语音转写').check();
   await page.getByLabel('位置',{exact:true}).check();
   await page.click('#apply-types');
@@ -163,7 +174,7 @@ async function checkFilters(page) {
   assert.equal(await page.locator('article').count(),101);
   const [,day,first,next] = await page.evaluate(() => window.queries);
   assert.ok(day.start && day.end);
-  assert.deepEqual(first,{...day,types:['speech','location']});
+  assert.deepEqual(first,{...day,types:['location','speech']});
   assert.deepEqual(next,{...first,cursor:'next'});
   await page.click('#categories');
   await page.getByRole('button',{name:'全选'}).click();
@@ -178,14 +189,56 @@ async function checkFilters(page) {
   await page.evaluate(() => window.finishOld());
   assert.deepEqual(await page.evaluate(() => window.queries.at(-1)),day);
   assert.equal(await page.locator('article.note').count(),0);
+  // An empty catalog must not be populated from local labels, the current feed or old choices.
+  await page.evaluate(() => { window.catalog = () => ({items:[],next_cursor:null}); });
   await page.click('#categories');
-  await page.getByLabel('new_type').check();
-  await page.evaluate(() => window.eupho.dispatchEvent(new Event('permissionchange')));
+  await page.getByText('当前账号还没有记录类别。').waitFor();
+  assert.equal(await page.locator('#choices input').count(),0);
+  assert.equal(await page.isVisible('#toggle-types'),false);
+  await page.click('#cancel-types');
+  // A broken second page must not expose a partial selection. Retry starts from page one.
+  await page.evaluate(() => {
+    window.catalog = args => args.cursor ? Promise.reject(new Error('offline'))
+      : {items:['partial'],next_cursor:'more'};
+  });
+  await page.click('#categories');
+  await page.waitForSelector('#retry-types');
+  assert.equal(await page.locator('#choices input').count(),0);
+  assert.equal(await page.isVisible('#apply-types'),false);
+  await page.evaluate(() => {
+    window.catalog = args => args.cursor ? {items:['weather'],next_cursor:null}
+      : {items:Array.from({length:100},(_,i)=>`k${String(i).padStart(3,'0')}`),next_cursor:'more'};
+  });
+  await page.click('#retry-types');
+  await page.getByLabel('weather').waitFor();
+  await page.click('#toggle-types');
+  assert.equal(await page.locator('#choices :checked').count(),101);
+  assert.equal(await page.isEnabled('#apply-types'),true);
+  await page.click('#cancel-types');
+  // A closed panel's pending lookup cannot overwrite a freshly opened catalog.
+  await page.evaluate(() => { window.catalog = () => new Promise(resolve => { window.lateCatalog = resolve; }); });
+  await page.click('#categories');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { window.catalog = () => ({items:['fresh'],next_cursor:null}); });
+  await page.click('#categories');
+  await page.getByLabel('fresh').waitFor();
+  await page.evaluate(() => window.lateCatalog({items:['stale'],next_cursor:null}));
+  assert.deepEqual(await page.locator('#choices input').evaluateAll(nodes => nodes.map(n => n.value)),['fresh']);
+  await page.click('#cancel-types');
+  await page.evaluate(() => { window.catalog = () => new Promise(resolve => { window.afterRevoke = resolve; }); });
+  await page.click('#categories');
+  await page.evaluate(() => {
+    window.eupho.dispatchEvent(new Event('permissionchange'));
+    window.afterRevoke({items:['private_type'],next_cursor:null});
+  });
   assert.equal(await page.isVisible('dialog'),false);
+  assert.equal(await page.locator('#choices input, article').count(),0);
+  await page.evaluate(() => { window.catalog = () => Promise.reject({code:'permission-denied'}); });
   await page.click('#categories');
-  assert.equal(await page.getByLabel('new_type').count(),0);
+  await page.getByText('无法访问记录，请检查登录状态与读取权限').waitFor();
+  assert.equal(await page.isVisible('dialog'),false);
   await page.close();
-  console.log('OK: 100+1, type union with dates and cursor, stale response, discovered type cleared');
+  console.log('OK: Core-only catalog, 100+1 pages, empty, retry, close and revoke during load');
 }
 
 async function run(browser) {
@@ -333,6 +386,7 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
     window.eupho = Object.assign(new EventTarget(), {
       ready() { window.readyCount++; },
       call(method, args) {
+        if (method === 'record_types') return {items:['base'],next_cursor:null};
         if (method !== 'browse' || arguments.length !== 2 || window.readyCount !== 1) {
           throw new Error('Unexpected Bridge call');
         }

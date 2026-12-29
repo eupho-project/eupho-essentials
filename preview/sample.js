@@ -27,6 +27,10 @@
   window.eupho = Object.assign(new EventTarget(), {
     ready() {},
     async call(method, {start,end,cursor,types}) {
+      if (method === 'record_types') {
+        const names = [...new Set(items.map(r => r.type))].sort();
+        return {items:names, next_cursor:null};
+      }
       if (method !== 'browse') throw new Error('Unsupported preview method');
       const range = items.filter(r => !start || (r.started_at >= start && r.started_at < end));
       const rows = range.filter(r => types ? types.includes(r.type) : r.type !== 'base');

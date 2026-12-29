@@ -12,13 +12,14 @@ from tenon_sdk import RpcError, ServiceError, Session
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))  # -I: only add the approved package root.
-from records import Rejected, browse
+from records import Rejected, browse, record_types
 
 MANIFEST = tomllib.loads((ROOT / 'package.toml').read_text(encoding='utf-8'))
 MODULE, = MANIFEST['modules']
 CORE = 'eupho.core.main'
 APP = 'eupho.app'
 VERSION = '3.0'
+METHODS = {'browse': browse, 'record_types': record_types}
 MESSAGES = {
     'permission-denied': '请检查登录状态与读取权限',
     'invalid-input': '查询范围或游标无效',
@@ -61,13 +62,13 @@ class Records:
                 'runtime': '1.0', 'size': len(self.bundle),
                 'sha256': hashlib.sha256(self.bundle).hexdigest(),
             }},
-            'exports': {'browse': {'permissions': ['records.read']}},
+            'exports': {name: {'permissions': ['records.read']} for name in METHODS},
             'requested_permissions': ['records.read'],
         }
         self.writers = set()
 
     def binding(self):
-        return self.peer.select('eupho.context', CORE, '3.0')
+        return self.peer.select('eupho.context', CORE, '3.2')
 
     async def initialize(self, config):
         if config or not self.binding():
@@ -114,7 +115,8 @@ class Records:
         return {'accepted': True}
 
     async def call(self, key, args, timeout):
-        if args.get('method') != 'browse':
+        method = args.get('method')
+        if not isinstance(method, str) or method not in METHODS:
             return error('method-not-exported')
         if not nonempty(args.get('subject')) or not nonempty(args.get('user_context')):
             return error('permission-denied')
@@ -143,8 +145,9 @@ class Records:
 
         try:
             async with asyncio.timeout_at(deadline):
-                body = await browse(args['input'], parent_id=key,
-                                    user_context=args['user_context'], call_core=call_core)
+                body = await METHODS[method](
+                    args['input'], parent_id=key, user_context=args['user_context'], call_core=call_core,
+                )
         except Rejected as exc:
             return error(str(exc))
         except OSError:  # includes TimeoutError

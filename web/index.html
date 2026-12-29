@@ -31,9 +31,10 @@
       <b id="category-title">筛选类别</b>
       <button id="cancel-types" aria-label="取消筛选更改"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
-    <p id="category-hint">可多选，只显示所选类别的记录。</p>
+    <p id="category-hint" role="status"></p>
     <div id="choices" role="group" aria-labelledby="category-title"></div>
     <div class="panel-actions">
+      <button id="retry-types" hidden>重试</button>
       <button id="toggle-types">全选</button>
       <button id="apply-types">应用</button>
     </div>

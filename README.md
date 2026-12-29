@@ -2,9 +2,9 @@
 
 `eupho.records.main` 是一个只读本人记录的 WebView 应用，也是 Eupho 的 WebView 业务示例。按事件开始时间倒序阅读，支持类别多选、日历、自动翻页、刷新、展开长文。不限定记录类型，不显示结构化数据，不访问来源原件，也没有修改、删除或外发功能。
 
-适配 `eupho.app` **3.0**、`eupho.context` **3.0** 和 WebView Runtime **1.0**。需要支持 Pipe 1.0 的 Tenon、支持上述服务的 Core 和对应的 `dev0-3` 客户端；旧版声明式页面宿主不能运行此应用。安装目标是 Server，不是浏览器或手机。
+适配 `eupho.app` **3.0**、`eupho.context` **3.2** 和 WebView Runtime **1.0**。需要支持 Pipe 1.0 的 Tenon、支持上述服务的 Core 和对应的 `dev0-3` 客户端；旧版声明式页面宿主不能运行此应用。安装目标是 Server，不是浏览器或手机。
 
-**先升级 Core，再更新 Records。** 需要包含 [Core #176](https://github.com/eupho-project/eupho-server/pull/176) 的实现（[回调契约](https://github.com/eupho-project/eupho-server/blob/d17bd6a9de0c78d233507b5531f617da3e3f79c5/docs/protocol/context.md)）。旧版虽也标为 `eupho.context` 3.0，但会拒绝 100 条页长和 `exclude_type`。
+**先升级 Core，再更新 Records。** 最低需要 [Core 0.19.0（#178）](https://github.com/eupho-project/eupho-server/pull/178) 提供的 [Context 3.2 类型目录](https://github.com/eupho-project/eupho-server/blob/711ae35cb89155878ba593cb34aa35974860aeca/docs/protocol/context.md)。旧的 3.0 / 3.1 绑定不满足要求。目录和正文共用 `records.read`，无需新增权限。
 
 ## 先离线体验
 
@@ -14,7 +14,7 @@ python3 preview/build.py
 
 用浏览器打开生成的 `dist/Eupho-Records.html`。它在真实阅读界面内使用 14 条合成记录（含 2 条默认隐藏的基础记录），不连接服务器。应用显示名为「记录」，标题和主导航由宿主提供。顶部可切换「全部」「今天」或选日期，点击当前范围或列表末尾的「重新加载记录」可刷新。桌面按时间、类型和正文三列排列，窄屏将正文置于下一行。日期分组滚动吸顶，超过两行的正文可点击展开。时间按设备时区显示，跨午夜的记录只列在开始日；查询窗口是当地连续两个零点组成的半开区间。
 
-点击「类别」，勾选一种或多种记录后点「应用」。例如选「语音转写」和「位置」就只看这两类。未全部勾选时点「全选」勾选列表中的所有类别（含基础记录）；全选后点「清空」取消全部勾选，再点「恢复默认」回到默认视图。关闭弹窗不应用更改。按日期切换、刷新和续页都保留类别，点「清除筛选」保留日期并恢复默认视图。常用类别始终可选，新类别在本次浏览中遇到后加入选项，不为枚举类别遍历历史。未限制类别时默认隐藏基础记录；限制类别时，只有明确勾选「基础记录」才显示它。
+点击「类别」，勾选一种或多种记录后点「应用」。例如选「语音转写」和「位置」就只看这两类。未全部勾选时点「全选」勾选列表中的所有类别（含基础记录）；全选后点「清空」取消全部勾选，再点「恢复默认」回到默认视图。关闭弹窗不应用更改。按日期切换、刷新和续页都保留类别，点「清除筛选」保留日期并恢复默认视图。每次打开弹窗都向 Core 查询本人现有记录的类别，与当前日期、已加载的记录无关。常用类别显示中文名，其他类别直接显示原名。离线预览从全部合成记录生成目录。未限制类别时默认隐藏基础记录；限制类别时，只有明确勾选「基础记录」才显示它。
 
 每页请求最多 100 条，Core 先筛选再分页；内容较大时可能按 768 KiB 预算提前截页。列表距底部 200 像素以内时自动加载更早的记录。首屏未填满或窗口变大时也会自动补页。加载失败暂停续页，点「重试」从原位置继续；切换日期、刷新或更改类别筛选则重新查询。
 
@@ -55,12 +55,13 @@ python3 preview/build.py
 
 ## 开发：一次读取经过哪里
 
-- [服务入口](main.py)使用[固定版本 Tenon Python SDK](https://github.com/eupho-project/tenon-host/tree/96370915c357f82a95ceff36e7044dec2296bc99/sdk/python)；不监听 HTTP。模块启动时一次性生成确定性 ZIP（路径升序、固定时间和权限、Store，根目录含 `index.html`）。`describe({})` 给出 `frontend.default` 的运行时、字节数和 SHA-256，只导出需要 `records.read` 的 `browse`。添加静态资源须同步更新清单和[交付测试](tests/test_module.py)。
+- [服务入口](main.py)使用[固定版本 Tenon Python SDK](https://github.com/eupho-project/tenon-host/tree/96370915c357f82a95ceff36e7044dec2296bc99/sdk/python)；不监听 HTTP。模块启动时一次性生成确定性 ZIP（路径升序、固定时间和权限、Store，根目录含 `index.html`）。`describe({})` 给出 `frontend.default` 的运行时、字节数和 SHA-256，只导出 `browse` 和 `record_types`，两者均声明 `records.read`。添加静态资源须同步更新清单和[交付测试](tests/test_module.py)。
 - `get_frontend({entry, pipe_id})` 只接受 `default`。SDK 核对来自 `eupho.core.main` 的实例、服务、版本和相对 Core 的 `receive` 方向。领取写端后先回复 `{accepted:true}`，再异步写同一份 ZIP 并关闭。由 Core 和客户端校验归档，接手不等于完整交付。
-- [阅读界面](web/reader.js)订阅 `window.eupho` 事件并调用 `ready()`，使用 `window.eupho.call('browse', input)`。默认传 `{}`，指定日期加 `start`、`end`（UTC ISO 字符串），翻页加 `cursor`。选择类别时传 `types`（1–100 个类型名，例如 `['speech', 'location']`），基础记录与其他类别一样通过 `types` 选择。切换筛选重置游标，不接受页面指定 `limit`。
+- [阅读界面](web/reader.js)订阅 `window.eupho` 事件并调用 `ready()`，使用 `window.eupho.call('browse', input)`。默认传 `{}`，指定日期加 `start`、`end`（UTC ISO 字符串），翻页加 `cursor`。选择类别时传 `types`（非空类型名数组，例如 `['speech', 'location']`），基础记录与其他类别一样通过 `types` 选择。切换筛选重置游标，不接受页面指定 `limit`。
+- 筛选弹窗通过 `window.eupho.call('record_types', {})` 读取类型目录，应用只接受可选的 `cursor`，通过本次授权的 `read_record_types` 返回 `{items, next_cursor}`。每页最多 100 个去重升序的名称，目录游标与正文分开。所有页读完后才展示可选项，读取失败可重试，不用预设类别或正文猜测补齐。关闭弹窗丢弃未提交的选择和迟到结果。
 - Core 通过 `call({subject, method, input, user_context})` 交付。只有 `input` 来自页面；[业务函数](records.py)沿用当前绑定、父调用编号和短期 `user_context` 调用 `read_records`，固定 `limit: 100`。默认传 `exclude_type: ['base']`，指定类别时传 `type` 并集。以 `next_cursor` 而非条数判断末页；单条超限时不反复减半请求。
 - 回执为 `{status:200, body:{items,next_cursor,skipped}}`，单条只保留 `id/type/content/started_at/ended_at`。仅默认排除基础记录且第一页没有结果时，在同一时间范围额外查询一页 `type: ['base']`，仅用 `skipped` 返回该页份数；还有后续页则加 `at_least: true`，显示「至少」，不把局部计数当总数。其他查询的 `skipped` 为 0。业务拒绝为 `{error:{code,message}}`，不透传内部诊断。
-- `permissionchange`、关闭或访问被拒时清空视图、游标和已发现类别，丢弃迟到响应，不自动重放。页面不持久化记录。[样式](web/reader.css)优先使用宿主 `--eupho-` 变量，离线预览跟随系统深浅色。
+- `permissionchange`、关闭或访问被拒时清空视图、游标和类别目录，丢弃迟到响应，不自动重放。页面不持久化记录。[样式](web/reader.css)优先使用宿主 `--eupho-` 变量，离线预览跟随系统深浅色。
 
 ## 离线测试
 
@@ -81,7 +82,7 @@ python3 -B preview/build.py
 CHROMIUM=/path/to/chromium node tests/reader.cjs
 ```
 
-[模块测试](tests/test_module.py)在子进程中驱动真实 SDK、Unix 交付通道与匿名管道，模拟 Host 和 Core，检查归档、来者、两个合成用户的乱序回调、换绑和错误脱敏。[浏览器测试](tests/reader.cjs)检查桌面与窄屏、100+1 条续页、类别多选、日期、夏令时、长文、纯文本、撤权和迟到响应。这些不代替真实 Core 授权与客户端隔离验收。联调时使用独立实例及两个合成账号，逐一核对未授权、各自的日期与分页、在途撤权、切号后无旧记录以及两端归档摘要一致。
+[模块测试](tests/test_module.py)在子进程中驱动真实 SDK、Unix 交付通道与匿名管道，模拟 Host 和 Core，检查归档、来者、两个合成用户的乱序回调、换绑和错误脱敏。[浏览器测试](tests/reader.cjs)检查桌面与窄屏、100+1 条续页、类别目录分页与失败重试、类别多选、日期、夏令时、长文、纯文本、撤权和迟到响应。这些不代替真实 Core 授权与客户端隔离验收。联调时使用独立实例及两个合成账号，逐一核对未授权、各自的日期与分页、在途撤权、切号后无旧记录以及两端归档摘要一致。
 
 ## 许可证
 
