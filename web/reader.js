@@ -15,7 +15,7 @@
   const bridge = window.eupho;
   const main = document.querySelector('main');
   let selected = '', generation = 0, cursor = null;
-  let lastDay = '', filter = {}, showBase = false, hidden = 0;
+  let lastDay = '', filter = {}, hidden = 0;
   const seen = new Set(), cursors = new Set(), discovered = new Set();
   let selectedTypes = [];
 
@@ -23,12 +23,6 @@
   $('today').onclick = () => select(key(new Date()));
   $('date').onchange = e => select(e.target.value);
   $('refresh').onclick = () => select(selected);
-  $('base').onclick = () => {
-    showBase = !showBase;
-    $('base').setAttribute('aria-pressed', showBase);
-    select(selected);
-  };
-
   function select(date) {
     selected = date;
     const today = date === key(new Date());
@@ -37,7 +31,7 @@
     $('date').parentNode.classList.toggle('active', !!date && !today);
     $('date').value = date;
     $('picked').textContent = date && !today ? dateLabel(new Date(date+'T12:00:00')) : '选日期';
-    filter = selectedTypes.length ? {types: selectedTypes} : showBase ? {base:true} : {};
+    filter = selectedTypes.length ? {types: selectedTypes} : {};
     if (date) {
       // 以设备自然日划分；次日零点不一定在 24 小时后。
       const start = new Date(date+'T00:00:00');
@@ -69,14 +63,12 @@
     $('categories').title = summary;
     $('categories').classList.toggle('active', active);
     $('clear-types').hidden = !active;
-    // While filtering, base is an explicit choice, not an extra type added to the selection.
-    $('base').hidden = active;
   }
   function updateDraft() {
     const count = $('choices').querySelectorAll(':checked').length;
-    $('apply-types').textContent = count ? `应用 (${count})` : '不限类别';
+    $('apply-types').textContent = count ? `应用 (${count})` : '恢复默认';
     $('apply-types').disabled = count > 100;
-    $('reset-types').disabled = !count;
+    $('toggle-types').textContent = count === $('choices').childElementCount ? '清空' : '全选';
     $('category-hint').textContent = count > 100 ? '最多选择 100 个类别。' : '可多选，只显示所选类别的记录。';
   }
   $('categories').onclick = () => {
@@ -95,8 +87,9 @@
     panel.showModal();
   };
   $('choices').onchange = updateDraft;
-  $('reset-types').onclick = () => {
-    for (const input of $('choices').querySelectorAll('input')) input.checked = false;
+  $('toggle-types').onclick = () => {
+    const selectAll = !!$('choices').querySelector('input:not(:checked)');
+    for (const input of $('choices').querySelectorAll('input')) input.checked = selectAll;
     updateDraft();
   };
   $('cancel-types').onclick = () => panel.close();
@@ -284,8 +277,6 @@
     discovered.clear();
     updateTypes([]);
     filter = {};
-    showBase = false;
-    $('base').setAttribute('aria-pressed', false);
     $('retry').hidden = true;
     $('refresh').disabled = false;
     $('refresh').hidden = false;

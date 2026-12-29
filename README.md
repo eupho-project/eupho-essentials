@@ -14,9 +14,9 @@ python3 preview/build.py
 
 用浏览器打开生成的 `dist/Eupho-Records.html`。它在真实阅读界面内使用 14 条合成记录（含 2 条默认隐藏的基础记录），不连接服务器。应用显示名为「记录」，标题和主导航由宿主提供。顶部可切换「全部」「今天」或选日期，点击当前范围或列表末尾的「重新加载记录」可刷新。桌面按时间、类型和正文三列排列，窄屏将正文置于下一行。日期分组滚动吸顶，超过两行的正文可点击展开。时间按设备时区显示，跨午夜的记录只列在开始日；查询窗口是当地连续两个零点组成的半开区间。
 
-点击「类别」，勾选一种或多种记录后点「应用」。例如选「语音转写」和「位置」就只看这两类。按日期切换、刷新和续页都保留类别，点「清除筛选」保留日期并恢复原来的基础记录开关。常用类别始终可选，新类别在本次浏览中遇到后加入选项，不为枚举类别遍历历史。未限制类别时默认隐藏基础记录；限制类别时，只有明确勾选「基础记录」才显示它。
+点击「类别」，勾选一种或多种记录后点「应用」。例如选「语音转写」和「位置」就只看这两类。未全部勾选时点「全选」勾选列表中的所有类别（含基础记录）；全选后点「清空」取消全部勾选，再点「恢复默认」回到默认视图。关闭弹窗不应用更改。按日期切换、刷新和续页都保留类别，点「清除筛选」保留日期并恢复默认视图。常用类别始终可选，新类别在本次浏览中遇到后加入选项，不为枚举类别遍历历史。未限制类别时默认隐藏基础记录；限制类别时，只有明确勾选「基础记录」才显示它。
 
-每页请求最多 100 条，Core 先筛选再分页；内容较大时可能按 768 KiB 预算提前截页。列表距底部 200 像素以内时自动加载更早的记录。首屏未填满或窗口变大时也会自动补页。加载失败暂停续页，点「重试」从原位置继续；切换日期、刷新或更改基础记录开关则重新查询。
+每页请求最多 100 条，Core 先筛选再分页；内容较大时可能按 768 KiB 预算提前截页。列表距底部 200 像素以内时自动加载更早的记录。首屏未填满或窗口变大时也会自动补页。加载失败暂停续页，点「重试」从原位置继续；切换日期、刷新或更改类别筛选则重新查询。
 
 **不要分发预览 HTML 作为应用前端。** [安装清单](package.toml)只交付运行文件，前端逐项列出 [web/](web/) 内三个文件；不含预览、测试和开发环境。单独打开 [Web 入口](web/index.html) 时没有 Bridge，不会加载模拟数据或自行联网。
 
@@ -57,8 +57,8 @@ python3 preview/build.py
 
 - [服务入口](main.py)使用[固定版本 Tenon Python SDK](https://github.com/eupho-project/tenon-host/tree/96370915c357f82a95ceff36e7044dec2296bc99/sdk/python)；不监听 HTTP。模块启动时一次性生成确定性 ZIP（路径升序、固定时间和权限、Store，根目录含 `index.html`）。`describe({})` 给出 `frontend.default` 的运行时、字节数和 SHA-256，只导出需要 `records.read` 的 `browse`。添加静态资源须同步更新清单和[交付测试](tests/test_module.py)。
 - `get_frontend({entry, pipe_id})` 只接受 `default`。SDK 核对来自 `eupho.core.main` 的实例、服务、版本和相对 Core 的 `receive` 方向。领取写端后先回复 `{accepted:true}`，再异步写同一份 ZIP 并关闭。由 Core 和客户端校验归档，接手不等于完整交付。
-- [阅读界面](web/reader.js)订阅 `window.eupho` 事件并调用 `ready()`，使用 `window.eupho.call('browse', input)`。默认传 `{}`，指定日期加 `start`、`end`（UTC ISO 字符串），翻页加 `cursor`。无类别限制时可传 `base: true` 显示基础记录；多选时只传 `types`（1–100 个类型名，例如 `['speech', 'location']`），与 `base` 互斥。切换筛选重置游标，不接受页面指定 `limit`。
-- Core 通过 `call({subject, method, input, user_context})` 交付。只有 `input` 来自页面；[业务函数](records.py)沿用当前绑定、父调用编号和短期 `user_context` 调用 `read_records`，固定 `limit: 100`。默认传 `exclude_type: ['base']`，显示全部则不限制类型，多选则传 `type` 并集。以 `next_cursor` 而非条数判断末页；单条超限时不反复减半请求。
+- [阅读界面](web/reader.js)订阅 `window.eupho` 事件并调用 `ready()`，使用 `window.eupho.call('browse', input)`。默认传 `{}`，指定日期加 `start`、`end`（UTC ISO 字符串），翻页加 `cursor`。选择类别时传 `types`（1–100 个类型名，例如 `['speech', 'location']`），基础记录与其他类别一样通过 `types` 选择。切换筛选重置游标，不接受页面指定 `limit`。
+- Core 通过 `call({subject, method, input, user_context})` 交付。只有 `input` 来自页面；[业务函数](records.py)沿用当前绑定、父调用编号和短期 `user_context` 调用 `read_records`，固定 `limit: 100`。默认传 `exclude_type: ['base']`，指定类别时传 `type` 并集。以 `next_cursor` 而非条数判断末页；单条超限时不反复减半请求。
 - 回执为 `{status:200, body:{items,next_cursor,skipped}}`，单条只保留 `id/type/content/started_at/ended_at`。仅默认排除基础记录且第一页没有结果时，在同一时间范围额外查询一页 `type: ['base']`，仅用 `skipped` 返回该页份数；还有后续页则加 `at_least: true`，显示「至少」，不把局部计数当总数。其他查询的 `skipped` 为 0。业务拒绝为 `{error:{code,message}}`，不透传内部诊断。
 - `permissionchange`、关闭或访问被拒时清空视图、游标和已发现类别，丢弃迟到响应，不自动重放。页面不持久化记录。[样式](web/reader.css)优先使用宿主 `--eupho-` 变量，离线预览跟随系统深浅色。
 

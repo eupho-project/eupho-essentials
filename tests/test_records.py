@@ -47,7 +47,7 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
     async def test_denies_untrusted_inputs(self):
         for args in [{'user_id': 'other'}, {'user_context': 'x'}, {'parent_id': 4},
                      {'subject': 'x'}, {'method': 'delete'}, {'cursor': ''}, {'limit': 99},
-                     {'base': 1}, {'base': 'true'}, {'base': None}, {'type': ['base']},
+                     {'base': True}, {'base': False}, {'type': ['base']},
                      {'exclude_type': ['speech']}, {'base': True, 'types': ['note']},
                      {'start': 'today'}, {'start': '2026-02-01T16:00:00Z', 'end': '2026-02-03T16:00:00Z'}]:
             with self.assertRaisesRegex(Rejected, 'invalid-input'):
@@ -78,17 +78,17 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(Rejected, 'invalid-page'):
             await self.read({'types': ['speech']})
 
-    async def test_all_including_base_and_only_base(self):
+    async def test_base_is_a_regular_type_in_single_and_multiple_selections(self):
         rows = [self.row(1, 'base'), self.row(2, 'note')]
         self.rpc.side_effect = [{'items': rows, 'next_cursor': None}, {'items': rows[:1], 'next_cursor': None}]
-        self.assertEqual((await self.read({'base': True}))['items'], rows)
+        self.assertEqual((await self.read({'types': ['note', 'base']}))['items'], rows)
         self.assertEqual((await self.read({'types': ['base']}))['items'], rows[:1])
-        self.assertNotIn('type', self.filters()[0])
+        self.assertEqual(self.filters()[0]['type'], ['base', 'note'])
         self.assertEqual(self.filters()[1]['type'], ['base'])
         self.assertTrue(all('exclude_type' not in q for q in self.filters()))
 
     async def test_no_upload_probe_for_filtered_empty_or_last_page(self):
-        for args in [{'types': ['location']}, {'base': True}, {'cursor': 'c'}]:
+        for args in [{'types': ['location']}, {'types': ['base']}, {'cursor': 'c'}]:
             self.assertEqual(await self.read(args), {'items': [], 'next_cursor': None, 'skipped': 0})
         self.assertEqual(self.rpc.await_count, 3)
 
