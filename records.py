@@ -16,18 +16,16 @@ class Rejected(Exception):
 
 
 def _filter(arguments):
-    if not isinstance(arguments, dict) or arguments.keys() - {'start', 'end', 'cursor', 'base', 'types'}:
-        raise Rejected('invalid-input')
-    if type(arguments.get('base', False)) is not bool:
+    if not isinstance(arguments, dict) or arguments.keys() - {'start', 'end', 'cursor', 'types'}:
         raise Rejected('invalid-input')
     query = {'time_match': 'starts_in', 'order': 'desc', 'limit': PAGE_SIZE}
     if 'types' in arguments:
         kinds = arguments['types']
-        if ('base' in arguments or not isinstance(kinds, list) or not 1 <= len(kinds) <= 100
+        if (not isinstance(kinds, list) or not 1 <= len(kinds) <= 100
                 or not all(isinstance(k, str) and len(k) <= 64 and DATA_TYPE.fullmatch(k) for k in kinds)):
             raise Rejected('invalid-input')
         query['type'] = sorted(set(kinds))
-    elif not arguments.get('base'):
+    else:
         query['exclude_type'] = ['base']
     if 'start' in arguments or 'end' in arguments:
         try:

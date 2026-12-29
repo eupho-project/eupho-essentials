@@ -57,7 +57,7 @@ async function checkThemes(page) {
     }
   }
   await page.setViewportSize({width:1024,height:768});
-  for (const selector of ['.time','.time small','h2 small','#picked','#base']) {
+  for (const selector of ['.time','.time small','h2 small','#picked','#category-label']) {
     const size = await page.locator(selector).first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
     assert.ok(size >= 19, `${selector} did not scale: ${size}`);
   }
@@ -157,7 +157,7 @@ async function checkFilters(page) {
   await page.click('#apply-types');
   await page.getByText('第 100 条').waitFor();
   assert.equal(await page.locator('article').count(),100);
-  assert.equal(await page.isVisible('#base'),false);
+  assert.equal(await page.locator('#base').count(),0);
   await page.locator('main').evaluate(el => { el.scrollTop = el.scrollHeight; });
   await page.getByText('第 101 条').waitFor();
   assert.equal(await page.locator('article').count(),101);
@@ -166,7 +166,10 @@ async function checkFilters(page) {
   assert.deepEqual(first,{...day,types:['speech','location']});
   assert.deepEqual(next,{...first,cursor:'next'});
   await page.click('#categories');
-  await page.click('#reset-types');
+  await page.getByRole('button',{name:'全选'}).click();
+  assert.equal(await page.getByLabel('new_type').isChecked(),true);
+  await page.getByRole('button',{name:'清空'}).click();
+  assert.equal(await page.locator('#choices :checked').count(),0);
   await page.getByLabel('随记').check();
   await page.click('#apply-types');
   assert.deepEqual(await page.evaluate(() => window.queries.at(-1)),{...day,types:['note']});
@@ -241,9 +244,28 @@ async function run(browser) {
     await page.click('#today');
     assert.equal(await page.locator('main').evaluate(el => el.scrollTop), 0);
     assert.equal(await count(), 5);
-    await page.click('#base');
+    assert.equal(await page.locator('#base').count(),0);
+    await page.click('#categories');
+    const toggle = page.locator('#toggle-types');
+    assert.equal(await toggle.innerText(),'全选');
+    await toggle.click();
+    assert.equal(await toggle.innerText(),'清空');
+    assert.equal(await page.locator('#choices :checked').count(),5);
+    assert.ok(await page.locator('#choices label').evaluateAll(labels => labels.every(label => {
+      const style = getComputedStyle(label);
+      return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderRadius === '0px';
+    })));
+    await page.getByLabel('位置',{exact:true}).uncheck();
+    assert.equal(await toggle.innerText(),'全选');
+    await page.getByLabel('位置',{exact:true}).check();
+    assert.equal(await toggle.innerText(),'清空');
+    await page.click('#apply-types');
     assert.equal(await count(), 6);
-    await page.click('#base');
+    await page.click('#categories');
+    await toggle.click();
+    assert.equal(await toggle.innerText(),'全选');
+    await page.getByRole('button',{name:'恢复默认'}).click();
+    assert.equal(await count(), 5);
     await page.fill('#date','2000-01-01');
     assert.equal(await page.innerText('#picked'), '2000年1月1日');
     assert.equal(await page.innerText('#status'), '这一天没有记录');
@@ -259,11 +281,13 @@ async function run(browser) {
     await page.click('#today');
     assert.equal(await count(),3);
     await page.click('#categories');
-    await page.click('#reset-types');
+    assert.equal(await toggle.innerText(),'全选');
+    await toggle.click();
     await page.keyboard.press('Escape');
     assert.equal(await count(),3);
     await page.click('#categories');
-    await page.click('#reset-types');
+    await toggle.click();
+    await toggle.click();
     await page.getByLabel('基础记录',{exact:true}).check();
     await page.click('#apply-types');
     assert.equal(await count(),1);
@@ -272,7 +296,7 @@ async function run(browser) {
     assert.equal(await page.innerText('#status'),'没有符合所选类别的记录');
     await page.click('#clear-types');
     assert.equal(await page.innerText('#picked'),'2000年1月1日');
-    assert.equal(await page.isVisible('#base'),true);
+    assert.equal(await page.innerText('#category-label'),'类别');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
   await checkThemes(page);
@@ -388,22 +412,21 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
   await p.evaluate(base => {
     window.browse = async args => {
       await window.asked(args);
-      return args.base ? {items:[base],next_cursor:null,skipped:0} : {items:[],next_cursor:null,skipped:3};
+      return args.types?.includes('base') ? {items:[base],next_cursor:null,skipped:0} : {items:[],next_cursor:null,skipped:3};
     };
   }, record('b','base','收到了一份位置数据'));
   await p.fill('#date','2026-03-08');
   await p.getByText('这一天上传了 3 份数据，还没有处理结果').waitFor();
   assert.equal(await p.locator('article').count(),0);
   assert.equal(await p.isVisible('#retry'),false);
-  await p.click('#base');
+  await p.click('#categories');
+  await p.getByLabel('基础记录',{exact:true}).check();
+  await p.click('#apply-types');
   await p.getByText('收到了一份位置数据').waitFor();
-  assert.equal(await p.innerText('#base'),'显示基础记录');
-  assert.equal(await p.getAttribute('#base','aria-pressed'),'true');
-  assert.equal(asked.at(-1).base,true);
-  assert.ok(asked.slice(0,-1).every(args => !('base' in args)));
-  await p.click('#base');
+  assert.deepEqual(asked.at(-1),{...day,types:['base']});
+  await p.click('#clear-types');
   await p.getByText('这一天上传了 3 份数据，还没有处理结果').waitFor();
-  assert.equal(await p.getAttribute('#base','aria-pressed'),'false');
+  assert.deepEqual(asked.at(-1),day);
   // A stretch of base records only: nothing to show yet, but the search can go on.
   await p.evaluate(note => {
     window.browse = async args => args.cursor
@@ -419,7 +442,7 @@ print(json.dumps(asyncio.run(browse(json.load(sys.stdin),parent_id=42,user_conte
   await p.evaluate(() => { window.browse = window.readPage; });
   await p.click('#all');
   await p.waitForSelector('article');
-  console.log('OK: base records hidden by default, upload count, toggle, search past base-only pages');
+  console.log('OK: base records hidden by default, upload count, category selection, search past base-only pages');
   await p.evaluate(() => window.eupho.dispatchEvent(new Event('beforeclose')));
   assert.equal(await p.locator('article').count(),0);
   assert.deepEqual(errors,[]);
