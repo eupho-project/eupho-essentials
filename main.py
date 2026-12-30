@@ -12,14 +12,14 @@ from tenon_sdk import RpcError, ServiceError, Session
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))  # -I: only add the approved package root.
-from records import Rejected, browse, record_types
+from records import Rejected, browse, histogram, record_types
 
 MANIFEST = tomllib.loads((ROOT / 'package.toml').read_text(encoding='utf-8'))
 MODULE, = MANIFEST['modules']
 CORE = 'eupho.core.main'
 APP = 'eupho.app'
 VERSION = '3.0'
-METHODS = {'browse': browse, 'record_types': record_types}
+METHODS = {'browse': browse, 'histogram': histogram, 'record_types': record_types}
 MESSAGES = {
     'permission-denied': '请检查登录状态与读取权限',
     'invalid-input': '查询范围或游标无效',
@@ -68,7 +68,7 @@ class Records:
         self.writers = set()
 
     def binding(self):
-        return self.peer.select('eupho.context', CORE, '3.2')
+        return self.peer.select('eupho.context', CORE, '3.3')
 
     async def initialize(self, config):
         if config or not self.binding():

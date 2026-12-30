@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock
 
-from records import Rejected, browse, record_types
+from records import Rejected, browse, histogram, record_types
 
 
 class ReaderTests(unittest.IsolatedAsyncioTestCase):
@@ -147,3 +147,61 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
         self.rpc.side_effect = [{'items': [], 'next_cursor': None}, Rejected('permission-denied')]
         with self.assertRaisesRegex(Rejected, 'permission-denied'):
             await self.read({})
+
+    async def test_split_page_bounds_and_cursors(self):
+        day = dict(start='2026-03-08T05:00:00Z', end='2026-03-09T04:00:00Z')
+        pivot = '2026-03-08T13:00:00Z'
+        common = dict(time_match='starts_in', limit=100, exclude_type=['base'])
+        for scope in [day, {}]:
+            for side in ['before', 'after']:
+                args = dict(scope, pivot=pivot, side=side, cursor=side)
+                await self.read(args)
+                query = dict(common, **scope, cursor=side)
+                if side == 'before':
+                    query.update(end=pivot, order='desc')
+                else:
+                    query.update(start=pivot, order='asc')
+                self.assertEqual(self.filters()[-1], query)
+        self.assertEqual((await self.read(dict(day, pivot=day['start'], side='before')))['items'], [])
+        await self.read(dict(day, pivot=day['start'], side='after'))
+        self.assertEqual(self.rpc.await_count, 5)  # No base probe on empty arms.
+        for invalid in [dict(pivot=pivot), dict(side='before'), dict(pivot=pivot, side='asc'),
+                        dict(pivot=day['end'], side='after'), dict(pivot=0, side='before'),
+                        dict(pivot='2026-03-08T04:59:59Z', side='before')]:
+            with self.assertRaisesRegex(Rejected, 'invalid-input'):
+                await self.read(dict(day, **invalid))
+        self.assertEqual(self.rpc.await_count, 5)
+
+    async def distribution(self, args):
+        return await histogram(args, parent_id=19, user_context='scope', call_core=self.rpc)
+
+    async def test_histogram_day_lengths_and_type_scope(self):
+        for hours in [23, 24, 25]:
+            day = dict(start='2026-01-01T01:00:00.000Z', end=f'2026-01-02T0{hours-23}:00:00Z')
+            counts = [0] * (hours * 60)
+            counts[-1] = 15
+            self.rpc.return_value = dict(day, start='2026-01-01T01:00:00.000000Z',
+                                         counts=counts, total=15, interval_seconds=60, private='hidden')
+            self.assertEqual(await self.distribution(day), {'counts': counts, 'total': 15})
+            self.rpc.assert_awaited_with(parent_id=19, method='record_histogram', arguments={
+                'user_context': 'scope', 'filter': dict(day, time_match='starts_in', interval_seconds=60,
+                                                        exclude_type=['base'])})
+            await self.distribution(dict(day, types=['new_type', 'base', 'new_type']))
+            self.assertEqual(self.filters()[-1], dict(day, time_match='starts_in', interval_seconds=60,
+                                                     type=['base', 'new_type']))
+
+    async def test_reject_invalid_histogram_inputs_and_partial_results(self):
+        window = dict(start='2026-01-01T00:00:00Z', end='2026-01-01T00:01:01Z')
+        for args in [None, {}, {'start': window['start']}, dict(window, types=[]), dict(window, cursor='x'),
+                     dict(window, interval_seconds=5), dict(window, user_context='other')]:
+            with self.assertRaisesRegex(Rejected, 'invalid-input'):
+                await self.distribution(args)
+        with self.assertRaisesRegex(Rejected, 'permission-denied'):
+            await histogram(window, parent_id=19, user_context='', call_core=self.rpc)
+        self.rpc.assert_not_awaited()
+        good = dict(window, interval_seconds=60, total=1, counts=[0, 1])
+        for patch in [dict(counts=[1]), dict(counts=[True, 0]), dict(counts=[-1, 2]), dict(total=True),
+                      dict(total=0), dict(interval_seconds=30), dict(start=window['end']), dict(end='bad')]:
+            self.rpc.return_value = dict(good, **patch)
+            with self.assertRaisesRegex(Rejected, 'invalid-page'):
+                await self.distribution(window)

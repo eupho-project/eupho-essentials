@@ -46,7 +46,7 @@ button, .pick, #choices label {
   transition: transform .28s cubic-bezier(.2,.95,.32,1.44), color .14s;
 }
 button:disabled { opacity: .54; cursor: default; }
-button:focus-visible, .pick:focus-within, #choices input:focus-visible, #seek:has(:focus-visible) #scale, main:focus-visible {
+button:focus-visible, .pick:focus-within, #choices input:focus-visible, main:focus-visible {
   outline: 2px solid var(--eupho-color-focus, var(--green)); outline-offset: -2px;
 }
 button:active, .pick:active, #choices label:active { transform: scale(.94); transition-duration: .045s; color: var(--green); }
@@ -97,14 +97,19 @@ nav button:focus-visible::after, nav .pick:focus-within::after { display: none; 
 #seek { position: relative; width: min(65%, 19rem); color: var(--muted); font-size: .81rem; user-select: none; }
 .range, .now { display: flex; justify-content: space-between; align-items: center; }
 #scale { width: 100%; height: 2.25rem; margin-block: .28rem; }
-#marks, #needle { vector-effect: non-scaling-stroke; stroke-width: 1.25px; stroke-linecap: butt; stroke: var(--green); }
-#midpoint { position: absolute; transform: translateX(-50%); }
+#hours, #marks, #needle { vector-effect: non-scaling-stroke; stroke-width: 1px; stroke-linecap: butt; stroke: var(--green); }
+#hours { opacity: .34; }
+.range { padding-inline: .1em; }
+.range span:not(:first-child,:last-child) { position: absolute; transform: translateX(-50%); }
 #marks { opacity: .71; stroke-width: 1.55px; }
 #needle { stroke-width: 3px; }
-#dial { cursor: ew-resize; touch-action: pan-y; }
-#dial:disabled { cursor: default; }
+#seek { cursor: ew-resize; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+#dial { pointer-events: none; }
+#seek:has(#dial:disabled) { cursor: default; }
+#grip:not([transform]) { display: none; }
+#seek:has(:focus-visible) #scale { outline: 1px solid var(--green); outline-offset: 2px; }
 #position { font-size: 1rem; font-weight: 550; color: var(--green); }
-#position::before { content: ''; display: inline-block; width: .42rem; height: .42rem; margin-right: .5rem; transform: rotate(45deg) translateY(-.12rem); background: currentColor; }
+#position:not(:empty)::before { content: ''; display: inline-block; width: .42rem; height: .42rem; margin-right: .5rem; transform: rotate(45deg) translateY(-.12rem); background: currentColor; }
 #grip { fill: var(--green); stroke: var(--page); stroke-width: 1.4px; vector-effect: non-scaling-stroke; }
 #seek:active #needle { stroke-width: 4px; }
 
@@ -220,12 +225,12 @@ article:not(.open) .entry:has(.clipped)::after {
 .detail { animation: unfurl .23s cubic-bezier(.19,.94,.39,1.2); display: flex; flex-wrap: wrap; gap: 0 1em; font-size: .82rem; line-height: 1.8; color: var(--muted); padding-top: .25rem; }
 .detail strong { color: var(--green); font-weight: 500; font-size: .82rem; }
 .time small { font-size: inherit; margin-left: .85em; }
-/* Put paging feedback above the oldest item. The end rail never covers text
+/* Put paging feedback at the corresponding edge. The rail never covers text
    or changes the height of the scrollport when a new record arrives. */
-#history, footer { display: flex; align-items: center; font-size: .86rem; color: var(--muted); }
-#history { min-height: max(44px,3rem); gap: 1rem; justify-content: center; }
+#history, #future, footer { display: flex; align-items: center; font-size: .86rem; color: var(--muted); }
+#history, #future { min-height: max(44px,3rem); gap: 1rem; justify-content: center; }
 main:has(#feed:empty) #history { padding-top: 18vh; }
-#retry, .actions button, footer button { color: var(--green); }
+#retry, #retry-newer, .actions button, footer button { color: var(--green); }
 footer { grid-row: 4; padding-bottom: env(safe-area-inset-bottom); gap: .9rem; min-height: 44px; }
 footer::before { content: ''; flex: 1; }
 @container (width >= 49rem) {
@@ -244,7 +249,7 @@ main.in-history {
 footer #refresh { color: var(--muted); min-width: 44px; }
 @container (width < 49rem) {
   footer::before { height: 1px; background: var(--hair); }
-  #midpoint, #refresh span { display: none; }
+  #morning, #midpoint, #evening, #refresh span { display: none; }
   #refresh { margin-right: -10px; }
 }
 #return { font-weight: 550; gap: .25em; }
@@ -295,12 +300,14 @@ dialog::backdrop { background: #11292538; backdrop-filter: blur(4px); }
   #calendar { gap: .78rem; }
   #number { font-size: 3rem; }
   #calendar div { font-size: .81rem; gap: .1rem; }
-  #dial { inset-inline: 3.5em; width: calc(100% - 7em); font: inherit; }
   #seek { display: grid; align-items: center; width: 100%; min-height: 44px; grid-template-columns: auto 1fr auto; gap: 0 .65rem; }
   .range, .now { display: contents; }
   #scale { height: 1.65rem; grid-column: 2; grid-row: 1; margin: 0; }
   #position, #total { display: none; }
-  #seek:has(:is(:active,:focus-visible)) #position {
+  #seek.unavailable:not(.scrubbing):not(:has(:focus-visible)) #total {
+    display: block; position: absolute; left: 50%; bottom: -.65rem; transform: translateX(-50%);
+  }
+  #seek.scrubbing #position, #seek:has(:focus-visible) #position {
     display: block; position: absolute; left: 50%; bottom: -.67rem; transform: translateX(-50%); font-size: .85rem;
   }
   main { grid-row: 3; }
@@ -350,7 +357,7 @@ dialog::backdrop { background: #11292538; backdrop-filter: blur(4px); }
 }
 @media (forced-colors: active), print { #shore { display: none; } }
 @media (forced-colors: active) {
-  #marks, #needle { stroke: CanvasText; }
+  #hours, #marks, #needle { stroke: CanvasText; }
   #grip { fill: CanvasText; }
   #choices input { appearance: auto; }
   nav [aria-pressed=true], nav .active { text-decoration: underline; }

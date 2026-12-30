@@ -97,6 +97,7 @@ async function checkScrolling(page) {
     window.eupho = Object.assign(new EventTarget(), {
       ready() {},
       call(method,args) {
+        if (method === 'histogram') throw new Error('unavailable');
         window.pages.push(args);
         if (!args.cursor) return {items, next_cursor:'second'};
         return new Promise((resolve,reject) => {
@@ -167,6 +168,7 @@ async function checkReadingPosition(page) {
     window.eupho = Object.assign(new EventTarget(), {
       ready() {},
       call(method,args) {
+        if (method === 'histogram') throw new Error('unavailable');
         window.requests.push(args);
         if (args.cursor) return new Promise(resolve => {
           window.deliver = () => resolve({items:batch(24,45),next_cursor:null});
@@ -256,6 +258,11 @@ async function checkFilters(page) {
           window.catalogQueries.push(args);
           return window.catalog(args);
         }
+        if (method === 'histogram') {
+          const counts = Array(1440).fill(0);
+          counts[1320] = args.types ? 101 : 1;
+          return {counts,total:counts[1320]};
+        }
         window.queries.push(args);
         if (!args.types) return {items:[row(0,'new_type')],next_cursor:null};
         if (args.types.includes('note')) return new Promise(resolve => {
@@ -287,7 +294,7 @@ async function checkFilters(page) {
   assert.equal(await page.locator('article').count(),101);
   assert.equal(await page.locator('h3').count(),1);
   assert.match(await page.locator('#total').textContent(),/101 条/);
-  assert.equal(await page.isVisible('#seek'),false);
+  assert.equal(await page.isVisible('#seek'),true);
   await page.locator('article button').first().click();
   assert.match(await page.innerText('.time'),/22:00:00/);
   const [,day,first,next] = await page.evaluate(() => window.queries);
@@ -426,7 +433,12 @@ async function checkReflow(page) {
       id:String(i), type:'window_test', started_at:new Date(Date.UTC(2026,0,1,4,-i)).toISOString(), ended_at:null,
       content:i === 0 ? '段落\n'.repeat(5)+'结尾' : i === 1 ? '一\n二\n三\n四\n五' : '雨'.repeat(170)
     }));
-    window.eupho = Object.assign(new EventTarget(), {ready() {},call:() => ({items,next_cursor:null})});
+    window.eupho = Object.assign(new EventTarget(), {ready() {},call(method) {
+      if (method !== 'histogram') return {items,next_cursor:null};
+      const counts = Array(1440).fill(0);
+      counts.fill(1,641,721);
+      return {counts,total:80};
+    }});
   });
   const resize = async width => {
     await page.setViewportSize({width,height:788});
@@ -441,9 +453,9 @@ async function checkReflow(page) {
   assert.equal(await clipped(-1),true);
   assert.equal(await clipped(-2),false);
   assert.equal(await clipped(0),true);
-  assert.equal(await page.innerText('#midpoint'),'11:21');
-  assert.equal((await page.getAttribute('#marks','d')).split('M').length-1,61);
-  assert.equal(await page.getAttribute('#dial','max'),'79');
+  assert.equal(await page.innerText('#midpoint'),'12');
+  assert.equal((await page.getAttribute('#marks','d')).split('M').length-1,7);
+  assert.equal(await page.getAttribute('#dial','max'),'1439');
   await page.locator('article button').last().press('Enter');
   await settle();
   assert.equal(await clipped(-1),false);
@@ -481,15 +493,205 @@ async function checkReflow(page) {
   console.log('OK: five-line disclosure, dense minute scale, desktop sidebar reflow and tail anchoring');
 }
 
+async function checkDayNavigation(page) {
+  await page.setViewportSize({width:1188,height:788});
+  await page.addInitScript(() => {
+    const midnight = new Date().setHours(0,0,0,0);
+    const iso = i => new Date(midnight+i*60000).toISOString();
+    const rows = Array.from({length:960},(_,i) => ({
+      id:String(i),type:'unknown',content:`行 ${i}`,started_at:iso(360+i),ended_at:null
+    }));
+    window.calls = [];
+    window.eupho = Object.assign(new EventTarget(), {ready(){},call(method,args) {
+      window.calls.push({method,...args});
+      if (method === 'histogram') {
+        const counts = Array(1440).fill(0);
+        counts.fill(1,360,1320);
+        if (window.delayStats) return new Promise(resolve => {
+          window.finishStats = () => resolve({counts,total:960});
+        });
+        if (window.failStats) return {counts:[1],total:1};
+        return {counts,total:960};
+      }
+      if (method !== 'browse') throw new Error('unexpected method');
+      const forward = args.side === 'after';
+      const list = !args.pivot ? rows.slice().reverse() : forward
+        ? rows.filter(r => r.started_at >= args.pivot) : rows.filter(r => r.started_at < args.pivot).reverse();
+      const start = Number(args.cursor || 0), end = start+24;
+      const result = {items:list.slice(start,end),next_cursor:end<list.length ? String(end) : null};
+      if (forward && args.cursor && window.failNext) {
+        window.failNext = false;
+        throw new Error('offline');
+      }
+      if (forward && window.holdJump) return new Promise(resolve => {
+        window.finishJump = () => resolve(result);
+      });
+      if (forward && window.denyJump) throw {code:'permission-denied'};
+      return result;
+    }});
+  });
+  const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const calls = () => page.evaluate(() => window.calls);
+  const point = async hour => {
+    const box = await page.locator('#scale').boundingBox();
+    return [box.x+box.width*(.025+.95*hour/24),box.y+box.height/2];
+  };
+  const scroll = end => page.locator('main').evaluate((m,end) => {m.scrollTop=end ? m.scrollHeight : 0;},end);
+  const position = () => page.locator('#position').textContent();
+  await page.goto(web);
+  await settle();
+  assert.equal(await position(),'21:59');
+  assert.equal(await page.innerText('#total'),'当日 960 条');
+  const marks = await page.getAttribute('#marks','d');
+  assert.equal(marks.split('M').length-1,64);
+  assert.equal(await page.locator('article').count(),24);
+  assert.equal((await calls()).length,2);
+  await page.mouse.move(...await point(20));
+  await page.mouse.down();
+  await page.mouse.move(...await point(8.5),{steps:10});
+  assert.match(await position(),/^08:3[0-1]$/);
+  assert.equal((await calls()).length,2);
+  assert.equal(await page.locator('article p').last().innerText(),'行 959');
+  await page.mouse.up();
+  await settle();
+  const [,stats,before,after] = await calls();
+  assert.equal(stats.method,'histogram');
+  assert.equal((await calls()).length,4);
+  assert.deepEqual(before,{method:'browse',side:'before',pivot:after.pivot});
+  assert.equal(after.side,'after');
+  const index = (Date.parse(after.pivot)-Date.parse(stats.start))/60000-360;
+  assert.ok(Math.abs(index-150)<=1);
+  const rowNumbers = () => page.locator('article p').evaluateAll(list=>list.map(p=>Number(p.textContent.slice(2))));
+  assert.deepEqual(await rowNumbers(), Array.from({length:48},(_,i)=>index-24+i));
+  const offset = () => page.evaluate(() => document.querySelector('h3[aria-current]').parentNode.getBoundingClientRect().top - document.querySelector('main').getBoundingClientRect().top);
+  assert.ok(Math.abs(await offset()) < 2);
+  assert.equal(await page.isVisible('#return'),true);
+  await scroll(false);
+  await page.waitForFunction(() => document.querySelectorAll('article').length===72);
+  await settle();
+  assert.deepEqual((await calls()).at(-1),{...before,cursor:'24'});
+  await page.evaluate(() => {window.failNext = true;});
+  await scroll(true);
+  await page.waitForSelector('#retry-newer');
+  const anchor = page.locator('article').nth(70);
+  const y = (await anchor.boundingBox()).y;
+  await page.click('#retry-newer');
+  await settle();
+  assert.ok(Math.abs((await anchor.boundingBox()).y-y) < 2);
+  assert.deepEqual((await calls()).slice(-2),[1,2].map(()=>({...after,cursor:'24'})));
+  assert.deepEqual(await rowNumbers(),Array.from({length:96},(_,i)=>index-48+i));
+  assert.equal(await page.getAttribute('#marks','d'),marks);
+  await page.click('#return');
+  await settle();
+  assert.equal(await position(),'21:59');
+  assert.equal(await page.locator('article p').last().innerText(),'行 959');
+  await page.locator('#dial').press('Home');
+  await settle();
+  assert.equal(await position(),'06:00');
+  assert.ok(await page.evaluate(() => document.activeElement.id==='dial'));
+  await page.click('#today');
+  await page.evaluate(() => {window.holdJump = true;});
+  await page.mouse.click(...await point(9));
+  await page.waitForFunction(() => !!window.finishJump);
+  await page.evaluate(() => {window.holdJump = false;});
+  await page.mouse.click(...await point(12));
+  await page.evaluate(() => window.finishJump());
+  await settle();
+  assert.match(await position(),/^(11:59|12:0[01])$/);
+  assert.equal((await calls()).at(-1).start,stats.start);
+  assert.equal((await calls()).at(-1).end,stats.end);
+  await page.evaluate(() => {window.failStats = true;});
+  await page.click('#refresh');
+  await page.getByText('分布暂不可用').waitFor();
+  assert.equal(await page.getAttribute('#marks','d'),null);
+  await page.mouse.click(...await point(10));
+  await settle();
+  assert.match(await position(),/^(09:59|10:0[01])$/);
+  await page.evaluate(() => {window.delayStats = true;});
+  await page.click('#refresh');
+  await page.waitForFunction(() => !!window.finishStats);
+  assert.equal(await position(),'21:59');
+  await page.evaluate(() => {window.denyJump = true;});
+  await page.mouse.click(...await point(8));
+  await page.getByText('无法访问记录，请检查登录状态与读取权限').waitFor();
+  await page.evaluate(() => window.finishStats());
+  assert.equal(await page.locator('article').count(),0);
+  assert.equal(await page.isVisible('#seek'),false);
+  assert.equal(await page.getAttribute('#marks','d'),null);
+  await page.close();
+  console.log('OK: complete distribution, drag without reads, disjoint arms, retry anchor, return, stale and revoked jumps');
+}
+
+async function checkTouchNavigation(page) {
+  await page.setViewportSize({width:390,height:844});
+  await page.addInitScript(() => {
+    const rows = Array.from({length:12},(_,i) => ({id:String(i),type:'new_type',content:`记录 ${i}`,
+      started_at:`2026-11-01T${i < 2 ? '05' : '06'}:30:00Z`,ended_at:null}));
+    const tail = {id:'last',type:'new_type',content:'睡前',started_at:'2026-11-02T03:10:00Z',ended_at:null};
+    window.calls = [];
+    window.eupho = Object.assign(new EventTarget(),{ready(){},call(method,args) {
+      window.calls.push({method,...args});
+      if (!args.start) return {items:[tail],next_cursor:'hold'};
+      if (method === 'histogram') {
+        const counts = Array((Date.parse(args.end)-Date.parse(args.start))/60000).fill(0);
+        if (counts.length === 1500) {
+          counts[90]=2; counts[150]=10; counts[1450]=1;
+          return {counts,total:13};
+        }
+        return {counts,total:0};
+      }
+      if (!args.side) return new Promise(resolve => {
+        window.deliver = () => resolve({items:[tail],next_cursor:'hold'});
+      });
+      if (args.side==='before') return {items:rows.slice(0,2).reverse(),next_cursor:null};
+      return args.cursor ? {items:[...rows.slice(6),tail],next_cursor:null} : {items:rows.slice(2,6),next_cursor:'next'};
+    }});
+  });
+  await page.goto(web);
+  await page.fill('#date','2026-11-01');
+  await page.waitForFunction(() => document.getElementById('total').textContent === '当日 13 条');
+  assert.equal(await page.locator('article').count(),0);
+  assert.equal(await page.getAttribute('#dial','max'),'1499');
+  await page.evaluate(() => window.deliver());
+  await page.waitForSelector('article');
+  const client = await page.context().newCDPSession(page);
+  const box = await page.locator('#scale').boundingBox();
+  const drag = (type,i) => client.send('Input.dispatchTouchEvent',{type,touchPoints:i == null ? [] : [
+    {x:box.x+box.width*(.025+.95*i/1500),y:box.y+box.height/2}
+  ]});
+  await drag('touchStart',1300);
+  await drag('touchMove',750);
+  await drag('touchMove',148);
+  await page.waitForFunction(() => +document.getElementById('dial').value < 155);
+  assert.ok(await page.isVisible('#position'));
+  assert.equal(await page.evaluate(() => window.calls.some(a=>a.side)),false);
+  await drag('touchEnd');
+  await page.waitForFunction(() => document.querySelectorAll('.member').length===12);
+  const calls = await page.evaluate(() => window.calls.filter(a=>a.side));
+  assert.equal(calls.length,3);
+  assert.ok(calls.every(a => a.pivot === '2026-11-01T06:30:00.000Z'));
+  assert.deepEqual(await page.locator('summary small').allTextContents(),['2 条','10 条']);
+  assert.deepEqual(await page.locator('.member p').allTextContents(),Array.from({length:12},(_,i)=>`记录 ${i}`));
+  await page.locator('#dial').press('ArrowLeft');
+  assert.equal(await page.locator('#dial').inputValue(),'90');
+  await page.fill('#date','2026-03-08');
+  await page.waitForFunction(() => document.getElementById('dial').max==='1379');
+  assert.equal(await page.getAttribute('#marks','d'),'');
+  await page.close();
+  console.log('OK: distribution before text, touch drag, 25/23-hour days, repeated minute and forward bundle across pages');
+}
+
 async function run(browser) {
   const errors = [];
-  async function open(timezoneId = 'Asia/Shanghai') {
-    const p = await browser.newPage({timezoneId});
+  async function open(timezoneId = 'Asia/Shanghai',hasTouch = false) {
+    const p = await browser.newPage({timezoneId,hasTouch});
     p.setDefaultTimeout(3000);
     p.on('pageerror', e => errors.push(e.message));
     p.on('request', r => {if (/^https?:/.test(r.url())) errors.push(r.url());});
     return p;
   }
+  await checkDayNavigation(await open());
+  await checkTouchNavigation(await open('America/New_York',true));
   await checkScrolling(await open());
   await checkReadingPosition(await open());
   await checkFilters(await open());
@@ -506,7 +708,7 @@ async function run(browser) {
     await expand.waitFor();
     assert.equal(await page.locator('section').count(),4);
     assert.equal(await page.innerText('#weekday').then(text => text.startsWith('今天')),true);
-    assert.equal(await page.locator('#dial').getAttribute('max'),'4');
+    assert.equal(await page.locator('#dial').getAttribute('max'),'1439');
     await page.locator('main').evaluate(main => { main.scrollTop = 0; });
     const layout = await page.evaluate(() => {
       const rect = sel => document.querySelector(sel).getBoundingClientRect();

@@ -32,11 +32,14 @@
       <div><span id="month"></span><span id="weekday"></span></div>
     </div>
     <div id="seek" hidden>
-      <div class="range"><span id="earliest"></span><span id="midpoint" aria-hidden="true"></span><span id="latest"></span></div>
+      <div class="range" aria-hidden="true">
+        <span id="earliest">00</span><span id="morning">06</span><span id="midpoint">12</span>
+        <span id="evening">18</span><span id="latest">24</span>
+      </div>
       <svg id="scale" viewBox="0 0 600 48" preserveAspectRatio="none" aria-hidden="true">
-        <path id="marks"/><path id="needle"/><path id="grip" d="M0 14 11 24 0 34 -11 24Z"/>
+        <path id="hours"/><path id="marks"/><path id="needle"/><path id="grip" d="M0 14 11 24 0 34 -11 24Z"/>
       </svg>
-      <input id="dial" type="range" min="0" aria-label="按分钟跳转当天已载入的记录">
+      <input id="dial" type="range" min="0" aria-label="拖动跳转到当天任意时间，左右键选择有记录的分钟">
       <div class="now"><span id="position"></span><span id="total"></span></div>
     </div>
   </div>
@@ -46,6 +49,10 @@
       <button id="retry" hidden>重试</button>
     </div>
     <div id="feed"></div>
+    <div id="future" hidden>
+      <p id="later" role="status"></p>
+      <button id="retry-newer" hidden>重试</button>
+    </div>
   </main>
   <footer>
     <span id="notice" role="status"></span>
