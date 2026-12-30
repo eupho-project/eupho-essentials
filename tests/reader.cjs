@@ -681,6 +681,139 @@ async function checkTouchNavigation(page) {
   console.log('OK: distribution before text, touch drag, 25/23-hour days, repeated minute and forward bundle across pages');
 }
 
+async function checkMath(page) {
+  await page.goto(preview);
+  const example = page.locator('[data-kind=ai_message]').first();
+  await example.waitFor();
+  assert.match(await example.innerText(),/圆的面积是 \[公式\]/);
+  assert.equal(await page.locator('.katex').count(),0);
+  await example.locator('button[aria-expanded]').click();
+  assert.equal(await example.locator('.formula math').count(),8);
+  assert.equal(await example.locator('.display math').count(),2);
+  await example.getByText('查看原文').click();
+  assert.ok((await example.locator('.original').textContent()).includes('\\int_0^r'));
+  assert.equal(await page.locator('.katex').count(),0);
+
+  const body = [String.raw`行内 $x_1^2$ 与 \(\sqrt{a*b}\)，价格 $5 和 $12，转义 \$x\$。`,
+    '代码 `$x$`', '```tex\n$$y$$\n```',
+    String.raw`\[\frac{1}{2}\]`,
+    String.raw`$$
+\begin{aligned}
+f(x)&=x^2\\
+-g(x)&=2x
+\end{aligned}
+$$`,
+    `$$${'x+'.repeat(60)}1$$`,
+    String.raw`错误 $\notACommand{x}$ 和 $\href{https://example.invalid/}{链接}$，仍有 $y^3$。`,
+  ].join('\n\n');
+  await page.addInitScript(body => {
+    const prefix = '助手（1/1）：';
+    const row = {id:'1',type:'ai_message',started_at:'2026-01-01T04:00:00Z',ended_at:null,
+      content:prefix+body,message:{role:'assistant',prefix}};
+    window.eupho = Object.assign(new EventTarget(), {ready(){},call(method) {
+      if (method === 'browse') return {items:[row],next_cursor:null};
+      throw new Error('No histogram in this fixture');
+    }});
+  },body);
+  await page.setViewportSize({width:320,height:640});
+  await page.goto(web);
+  await page.locator('article button[aria-expanded]').click();
+  const md = page.locator('.markdown');
+  await md.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  assert.ok(await page.evaluate(() => [...document.fonts].some(f => f.family.includes('KaTeX') && f.status === 'loaded')));
+  assert.equal(await md.locator('math').count(),6);
+  assert.equal(await md.locator('.display').count(),3);
+  assert.equal(await md.locator('mfrac').count(),1);
+  assert.equal(await md.locator('msqrt').count(),1);
+  assert.equal(await md.locator('mtable').count(),1);
+  assert.equal(await md.locator('a,img').count(),0);
+  assert.deepEqual(await md.locator('code').allTextContents(),['$x$','$$y$$\n']);
+  const text = await md.innerText();
+  for (const literal of ['$5 和 $12','转义 $x$',String.raw`$\notACommand{x}$`,String.raw`$\href{https://example.invalid/}{链接}$`]) {
+    assert.ok(text.includes(literal),literal);
+  }
+  assert.ok(await md.locator('.display').last().evaluate(el => el.scrollWidth > el.clientWidth));
+  assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await md.locator('.formula').first().click();
+  await page.getByText('查看原文').click();
+  assert.equal(await page.locator('.original').textContent(),'助手（1/1）：'+body);
+  await page.close();
+  console.log('OK: offline TeX, inline and display math, aligned equations, code, prices, unsupported commands, original text');
+}
+
+async function checkMessages(page) {
+  await page.setViewportSize({width:320,height:640});
+  await page.goto(preview);
+  const messages = page.locator('article[data-kind=ai_message]');
+  const assistant = messages.last(), user = messages.nth(1);
+  await assistant.waitFor();
+  assert.equal(await page.locator('.markdown').count(),0);
+  assert.match(await assistant.innerText(),/助手：河岸散步路线/);
+  assert.doesNotMatch(await assistant.innerText(),/##|\*\*/);
+  await assistant.locator('button[aria-expanded]').click();
+  assert.equal(await assistant.locator('[role=heading]').innerText(),'河岸散步路线');
+  assert.equal(await assistant.locator('tbody tr').count(),2);
+  assert.equal(await assistant.locator('ol li').count(),2);
+  assert.equal(await assistant.locator('code').innerText(),'1/500 s');
+  assert.match(await assistant.locator('blockquote').innerText(),/日落/);
+  await assistant.getByText('查看原文').click();
+  assert.match(await assistant.locator('.original').textContent(),/^助手（1\/1）：## 河岸散步路线/);
+  await assistant.getByText('查看 Markdown').click();
+  assert.equal(await assistant.locator('.markdown').count(),1);
+  await user.locator('button[aria-expanded]').click();
+  assert.match(await user.locator('.original').innerText(),/\*\*倒影\*\*/);
+  await user.getByText('查看 Markdown').click();
+  assert.equal(await user.locator('.markdown strong').count(),2);
+  await assistant.locator('button[aria-expanded]').click();
+  assert.equal(await assistant.locator('.message').count(),0);
+
+  // Exercise grouped messages in the actual ZIP entry, not just the inline demo.
+  await page.addInitScript(() => {
+    const prefix = '助手（1/1）：';
+    const raw = '## 标题\n\n~~删除~~ *强调*\n\n[参考](https://example.invalid/) ![示图](https://example.invalid/image)\n\n' +
+      '<img src="https://example.invalid/file">\n\n```txt\n' + 'x'.repeat(200) + '\n```\n\n|列|值|\n|-|-|\n|长文本|' + 'z'.repeat(200) + '|';
+    const row = {type:'ai_message',started_at:'2026-01-01T02:00:00Z',ended_at:null,
+      message:{role:'assistant',prefix}};
+    const items = [{...row,id:'3',content:prefix + raw}, {...row,id:'2',content:prefix + '**另一条**'},
+      {...row,id:'1',started_at:'2026-01-01T01:00:00Z',message:undefined,content:'助手（1/2）：## 未完'}];
+    window.eupho = Object.assign(new EventTarget(), {ready(){},call(method) {
+      if (method === 'browse') return {items,next_cursor:null};
+      throw new Error('No histogram in this fixture');
+    }});
+  });
+  await page.goto(web);
+  const summary = page.locator('summary');
+  await summary.waitFor();
+  assert.equal(await page.locator('.markdown').count(),0);
+  const fragment = messages.first();
+  await fragment.locator('button[aria-expanded]').click();
+  assert.match(await fragment.innerText(),/## 未完/);
+  assert.equal(await fragment.locator('.message').count(),0);
+  await summary.click();
+  await assistant.locator('.markdown').waitFor();
+  assert.equal(await page.locator('.member .markdown').count(),2);
+  assert.equal(await page.locator('article :is(a,img,iframe,script)').count(),0);
+  assert.match(await assistant.innerText(),/参考.*\[图片：示图\]/);
+  assert.match(await assistant.innerText(),/<img src=/);
+  assert.equal(await assistant.locator('s').innerText(),'删除');
+  assert.equal(await assistant.locator('em').innerText(),'强调');
+  assert.equal(await assistant.locator('pre code').textContent(),'x'.repeat(200)+'\n');
+  assert.ok(await assistant.locator('pre,table').evaluateAll(els => els.length === 2 &&
+    els.every(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX === 'auto')));
+  assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await assistant.getByText('查看原文').click();
+  assert.equal(await page.locator('.member .markdown').count(),1);
+  await summary.click();
+  await page.waitForFunction(() => !document.querySelector('.message'));
+  await summary.click();
+  await assistant.locator('.original').waitFor();
+  await page.evaluate(() => window.eupho.dispatchEvent(new Event('permissionchange')));
+  assert.equal(await page.locator('#feed').textContent(),'');
+  await page.close();
+  console.log('OK: ACF summaries, roles, Markdown, original text, inert media, narrow tables, bundles and revocation');
+}
+
 async function run(browser) {
   const errors = [];
   async function open(timezoneId = 'Asia/Shanghai',hasTouch = false) {
@@ -690,6 +823,8 @@ async function run(browser) {
     p.on('request', r => {if (/^https?:/.test(r.url())) errors.push(r.url());});
     return p;
   }
+  await checkMath(await open());
+  await checkMessages(await open());
   await checkDayNavigation(await open());
   await checkTouchNavigation(await open('America/New_York',true));
   await checkScrolling(await open());
@@ -749,7 +884,7 @@ async function run(browser) {
     await page.getByRole('button',{name:'收起'}).click();
     await page.locator('main').evaluate(main => { main.scrollTop = main.scrollHeight; });
     await page.getByText('已读到最早一条').waitFor();
-    assert.equal(await count(), 12);
+    assert.equal(await count(), 15);
     assert.equal(await page.locator('h2').count(), 4);
     assert.equal(await page.locator('section').count(), 4);
     await page.waitForFunction(() => document.querySelector('#position').textContent === '14:32');
@@ -758,20 +893,20 @@ async function run(browser) {
     await page.waitForFunction(() => document.querySelector('#position').textContent === '13:46');
     assert.deepEqual(await page.locator('#calendar').boundingBox(), pinned);
     assert.ok(await page.evaluate(() => {
-      const part = document.querySelectorAll('section:last-child .passage')[3].getBoundingClientRect();
+      const part = document.querySelectorAll('section:last-child .passage')[6].getBoundingClientRect();
       const box = document.querySelector('main').getBoundingClientRect();
       return part.top >= box.top-1 && part.top < box.bottom;
     }));
     await page.click('#today');
     assert.ok(await page.locator('main').evaluate(el => el.scrollHeight-el.clientHeight-el.scrollTop <= 2));
-    assert.equal(await count(), 5);
+    assert.equal(await count(), 8);
     assert.equal(await page.locator('#base').count(),0);
     await page.click('#categories');
     const toggle = page.locator('#toggle-types');
     assert.equal(await toggle.innerText(),'全选');
     await toggle.click();
     assert.equal(await toggle.innerText(),'清空');
-    assert.equal(await page.locator('#choices :checked').count(),5);
+    assert.equal(await page.locator('#choices :checked').count(),6);
     assert.ok(await page.locator('dialog,button,input,label,section,h2,article').evaluateAll(els =>
       els.every(el => getComputedStyle(el).borderRadius === '0px')));
     assert.ok(await page.locator('#choices label').evaluateAll(labels => labels.every(label => {
@@ -783,18 +918,18 @@ async function run(browser) {
     await page.getByLabel('location',{exact:true}).check();
     assert.equal(await toggle.innerText(),'清空');
     await page.click('#apply-types');
-    assert.equal(await count(), 6);
+    assert.equal(await count(), 9);
     await page.click('#categories');
     await toggle.click();
     assert.equal(await toggle.innerText(),'全选');
     await page.getByRole('button',{name:'恢复默认'}).click();
-    assert.equal(await count(), 5);
+    assert.equal(await count(), 8);
     await page.fill('#date','2000-01-01');
     assert.equal(await page.innerText('#picked'), '2000年1月1日');
     assert.equal(await page.innerText('#status'), '这一天没有记录');
     await page.click('#all');
     await page.click('#refresh');
-    assert.equal(await count(),12);
+    assert.equal(await count(),15);
     await page.click('#categories');
     await page.getByLabel('speech',{exact:true}).check();
     await page.getByLabel('location',{exact:true}).check();

@@ -17,6 +17,14 @@ def build(module, asset, bridge):
             "script-src 'unsafe-inline'; style-src 'unsafe-inline'",
         )
         html = html.replace("</nav>", '<span id="demo">示例数据</span></nav>')
+        for name in ("markdown-it.min.js", "katex.min.js", "katex.min.css", "message.js"):
+            kind, tag = "script", f'<script src="{name}"></script>'
+            if name.endswith(".css"):
+                kind, tag = "style", f'<link rel="stylesheet" href="{name}">'
+            source = (web / name).read_text("utf-8")
+            if tag not in html or f"</{kind}" in source.lower():
+                raise ValueError(f"Cannot inline {name}")
+            html = html.replace(tag, f"<{kind}>{source}</{kind}>")
     for prefix in ("", "./"):
         html = html.replace(
             f'<link rel="stylesheet" href="{prefix}{asset}.css">', f"<style>{css}</style>"

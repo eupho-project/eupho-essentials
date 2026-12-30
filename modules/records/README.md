@@ -2,7 +2,7 @@
 
 [安装、迁移与双模块验证](../../README.md) · `eupho.essentials.records` · `records.read`
 
-使用 [独立入口](main.py) 浏览本人记录。页面按时间从早到晚展示，初次打开定位到最新内容。只读取记录正文、类别和时间分布，不访问原始文件、处理任务或结构化数据详情。
+使用 [独立入口](main.py) 浏览本人记录。页面按时间从早到晚展示，初次打开定位到最新内容。只使用 `records.read`，不访问原始文件或处理任务。AI 消息的阅读提示由模块从记录中提取，页面不接收完整结构化数据。
 
 ## 浏览
 
@@ -19,6 +19,22 @@
 
 页面在前台时每分钟通过原有 `browse` 接口检查当前日期与类别范围的第一页。发现不在原首屏和当前阅读窗口中的记录后，底栏显示「有新记录」，不自动刷新或移动阅读位置。点击「查看最新」才重新查询并定位到末屏。检查不跟进游标，不是实时推送，超出第一页的历史补录或旧记录修改需手动刷新查看。
 
+## AI 对话阅读
+
+完整的 AI 助手消息收起时显示纯文本摘要，展开后默认排版为 Markdown。点「查看原文」可查看含发言者和段号的原始正文。用户消息默认显示原文，可点「查看 Markdown」。同一时刻折叠的消息逐条切换，互不影响。切换只影响当前视图，不修改记录，不保存阅读偏好。
+
+- 仅对 `type=ai_message` 且 `format=acf.message.v1` 的记录核对角色、发言者、段号和正文模板。仅当段号和总段数均为 1 且正文与模板完全一致时，才提供阅读提示。Markdown 是显示策略，不是 ACF 保证的格式。分段、不一致、未知格式和普通记录保持纯文本，不猜测、不拼接。
+- 标题、列表、引用、强调、删除线、行内代码、代码块、分隔线和表格由[本地阅读器](web/message.js)排版。HTML 只作文字，链接不跳转，图片只显示占位和说明，不读取附件。代码块和宽表格独立横向滚动。解析失败或过于复杂时显示原文。
+- 随包的 [markdown-it 15.3.0](web/markdown-it.min.js) 来自 [npm 发布包](https://registry.npmjs.org/markdown-it/-/markdown-it-15.3.0.tgz) 的 `dist/browser/markdown-it.umd.min.js`，移除末尾 source map 引用并在文件头附 MIT 许可。发布包完整性为 `sha512-phuQb7yf3trNLSuYOVjh21ELavvwouTD9jFqxvgY4VzYdWbcv0v2icOe4ewmcmTvl4phVxDFJorfIZBa7mMjlQ==`。预览和正式入口使用同一份解析器，无运行时下载。
+
+### 数学公式
+
+展开后在 Markdown 模式下支持 KaTeX 的 TeX 数学语法。行内使用 `$x^2$` 或 `\(x^2\)`，独立公式使用 `$$…$$` 或 `\[…\]`，可将独立公式的起止符各写一行。较宽的公式可横向滚动。摘要以「[公式]」代替公式，切换到原文可查看完整标记。
+
+- 代码块、行内代码不排版公式。单美元符号要求内侧不紧邻空白、结尾不紧接数字；货币等字面美元符可写作 `\$`，有歧义时优先使用 `\(…\)`。
+- 只对展开的消息排版，每条最多 64 个公式，单个公式扫描上限约 4096 字符，限制宏展开和尺寸。不允许使用需要信任的 URL、资源或 HTML 命令。解析失败的公式保留原文，不影响其他公式或正文。这不是完整 LaTeX 文档编译器。
+- [KaTeX 0.19.5](web/katex.min.js) 和[样式与字体](web/katex.min.css)取自 [npm 发布包](https://registry.npmjs.org/katex/-/katex-0.19.5.tgz)（`sha512-S25t9vxEtuKec76SkvZRZCef14ft4/fhIqG9ony76PqBg3abLCl48uI0IhljR3kR0MgJ17WiulJ4mOlLha+yBw==`）。使用 `dist/katex.min.js`、`dist/katex.min.css`，去除末尾 source map 引用，在两份文件头附 MIT 许可。每个字体的 `src` 只保留随包 WOFF2 文件并内嵌为 `data:font/woff2;base64,…`，不请求远端字体。
+
 ## 页面与查询
 
 - [阅读界面](web/reader.js)订阅 `window.eupho` 事件并调用 `ready()`，使用 `window.eupho.call('browse', input)`。默认传 `{}`，指定日期加 `start`、`end`（UTC ISO 字符串），翻页加 `cursor`。选择类别时传 `types`（非空类型名数组，例如 `['speech', 'location']`），基础记录与其他类别一样通过 `types` 选择。切换筛选重置游标，不接受页面指定 `limit`。
@@ -26,5 +42,5 @@
 - `histogram` 接受 `start`、`end` 和可选 `types`，通过 `record_histogram` 查询，固定 `filter.interval_seconds: 60` 和 `time_match: starts_in`。验证边界、间隔、桶数、非负整数和合计后只交付 `{counts,total}`。统计和列表不共享快照，数据变化后可手动刷新。
 - 筛选弹窗通过 `window.eupho.call('record_types', {})` 读取类型目录，应用只接受可选的 `cursor`，通过本次授权的 `read_record_types` 返回 `{items, next_cursor}`。每页最多 100 个去重升序的名称，目录游标与正文分开。所有页读完后才展示可选项，读取失败可重试，不用预设类别或正文猜测补齐。关闭弹窗丢弃未提交的选择和迟到结果。
 - Core 通过 `call({subject, method, input, user_context})` 交付。只有 `input` 来自页面；[业务函数](records.py)沿用当前绑定、父调用编号和短期 `user_context` 调用 `read_records`，固定 `limit: 100`。默认传 `exclude_type: ['base']`，指定类别时传 `type` 并集。以 `next_cursor` 而非条数判断末页；单条超限时不反复减半请求。
-- `browse` 回执为 `{status:200, body:{items,next_cursor,skipped}}`，单条只保留 `id/type/content/started_at/ended_at`。仅非定位查询默认排除基础记录且第一页没有结果时，在同一时间范围额外查询一页 `type: ['base']`，仅用 `skipped` 返回该页份数；还有后续页则加 `at_least: true`，显示「至少」，不把局部计数当总数。其他查询的 `skipped` 为 0。业务拒绝为 `{error:{code,message}}`，不透传内部诊断。
+- `browse` 回执为 `{status:200, body:{items,next_cursor,skipped}}`，单条保留 `id/type/content/started_at/ended_at`，仅上述完整 AI 消息附加 `message: {role, prefix}`；前缀只用来从 `content` 分离正文，不重复传输正文。仅非定位查询默认排除基础记录且第一页没有结果时，在同一时间范围额外查询一页 `type: ['base']`，仅用 `skipped` 返回该页份数；还有后续页则加 `at_least: true`，显示「至少」，不把局部计数当总数。其他查询的 `skipped` 为 0。业务拒绝为 `{error:{code,message}}`，不透传内部诊断。
 - `permissionchange`、关闭或访问被拒时清空视图、游标和类别目录，丢弃迟到响应，不自动重放。页面不持久化记录。[样式](web/reader.css)优先使用宿主 `--eupho-` 变量，离线预览跟随系统深浅色。日历旁的山水按当前阅读日期在本地绘制，窄屏改为横幅，不读取记录正文，不加载外部图片。强制颜色模式和打印时隐藏插图；减少动态效果模式下关闭过渡和动画。

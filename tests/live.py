@@ -99,7 +99,15 @@ def exercise(a, b, host):
         a,
         apps[RECORDS],
         {"browse": RECORD_READ, "record_types": RECORD_READ, "histogram": RECORD_READ},
-        ("index.html", "reader.css", "reader.js"),
+        (
+            "index.html",
+            "katex.min.css",
+            "katex.min.js",
+            "markdown-it.min.js",
+            "message.js",
+            "reader.css",
+            "reader.js",
+        ),
     )
     processing = check_app(
         a,

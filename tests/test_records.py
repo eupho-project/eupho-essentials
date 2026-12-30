@@ -94,6 +94,58 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
             },
         )
 
+    async def test_complete_acf_only_adds_a_reading_hint(self):
+        rows, expected = [], []
+        for role, speaker in [("assistant", "助手"), ("user", "用户")]:
+            body = "## 标题\n\n  **正文**\n"
+            prefix = f"{speaker}（1/1）："
+            row = dict(self.row(role, "ai_message"), content=prefix + body)
+            data = {
+                "role": role,
+                "speaker": speaker,
+                "body": body,
+                "segment_index": 1,
+                "segment_count": 1,
+                "conversation": {"id": "private"},
+                "parts": [{"asset_id": "private"}],
+            }
+            rows.append(dict(row, format="acf.message.v1", data=data))
+            expected.append(dict(row, message={"role": role, "prefix": prefix}))
+        self.rpc.return_value = {"items": rows, "next_cursor": None}
+        self.assertEqual((await self.read({}))["items"], expected)
+        self.rpc.assert_awaited_once()
+
+    async def test_unrecognized_incomplete_or_inconsistent_messages_stay_plain(self):
+        row = dict(self.row(1, "ai_message"), content="助手（1/1）：# 原文")
+        data = {
+            "role": "assistant",
+            "speaker": "助手",
+            "body": "# 原文",
+            "segment_index": 1,
+            "segment_count": 1,
+        }
+        source = dict(row, format="acf.message.v1", data=data)
+        cases = [
+            row,
+            dict(source, type="note"),
+            dict(source, format="acf.message.v2"),
+            dict(source, content="助手（1/2）：# 原文", data=dict(data, segment_count=2)),
+            dict(source, data=None),
+            dict(source, data=[]),
+        ]
+        for change in [
+            {"role": "user"},
+            {"role": []},
+            {"speaker": "用户"},
+            {"body": "other"},
+            {"segment_index": True},
+            {"segment_count": 1.0},
+            {"segment_count": 2},
+        ]:
+            cases.append(dict(source, data=dict(data, **change)))
+        self.rpc.return_value = {"items": cases, "next_cursor": None}
+        self.assertEqual((await self.read({}))["items"], [{k: case[k] for k in row} for case in cases])
+
     async def test_multiselect_short_page_keeps_cursor_and_scope(self):
         row = self.row(1, "speech")
         other = self.row(2, "new_type")

@@ -579,10 +579,20 @@
       row.dataset.kind = item.type;
       const detail = node('div',undefined,'detail');
       detail.append(node('strong',item.type),interval(item,start));
-      row.append(node('p',item.content),detail);
+      const message = prepareMessage(item);
+      row.append(detail);
+      if (message) {
+        // A bundle can gain members across pages while it is already open.
+        const display = () => {
+          if (root.open && !row.firstElementChild.matches('.message')) row.prepend(message.open());
+          if (!root.open) row.replaceChildren(detail);
+        };
+        root.addEventListener('toggle',display);
+        display();
+      } else row.prepend(node('p',item.content));
       if (forward) list.append(row);
       else list.prepend(row);
-      if (labels.size < 3) labels.add(item.content);
+      if (labels.size < 3) labels.add(message?.summary ?? item.content);
       names.textContent = labels.size <= 2 ? (forward ? [...labels] : [...labels].reverse()).join('、') : first.type;
       count.textContent = `${list.childElementCount} 条`;
       summary.setAttribute('aria-label',`${first.type} ${names.textContent}，${count.textContent}`);
@@ -634,7 +644,8 @@
     const detail = node('div',undefined,'detail');
     detail.append(node('strong',kind),time);
     detail.hidden = true;
-    const text = node('p',item.content);
+    const message = prepareMessage(item);
+    const text = node('p',message?.summary ?? item.content);
     entry.append(text,detail);
     lineObserver.observe(text);
     const toggle = node('button');
@@ -643,10 +654,20 @@
     toggle.setAttribute('aria-expanded','false');
     toggle.setAttribute('aria-label',`展开全文与详情，${kind} ${fullTime(start)}`);
     row.onclick = event => {
-      if (!toggle.contains(event.target) && !window.getSelection()?.isCollapsed) return;
+      if (event.target.closest('pre,table,.formula') || (!toggle.contains(event.target) && !window.getSelection()?.isCollapsed)) return;
       const tail = !newer.cursor && atEnd() && row === minutes[0]?.lines.lastElementChild?.lastElementChild;
       const open = row.classList.toggle('open');
       detail.hidden = !open;
+      if (message) {
+        text.hidden = open;
+        if (open) {
+          lineObserver.unobserve(text);
+          detail.before(message.open());
+        } else {
+          entry.querySelector('.message').remove();
+          lineObserver.observe(text);
+        }
+      }
       toggle.setAttribute('aria-expanded',open);
       toggle.setAttribute('aria-label',`${open ? '收起' : '展开全文与详情'}，${kind} ${fullTime(start)}`);
       const top = main.getBoundingClientRect().top + (parseFloat(getComputedStyle(main).scrollPaddingTop) || 0);
