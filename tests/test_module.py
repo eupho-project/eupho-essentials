@@ -24,7 +24,15 @@ ROOT = Path(__file__).resolve().parents[1]
 CALLER = {"module": "eupho.core.main", "instance": "test-core"}
 CONTEXT = {"records": "3.3", "processing": "3.1"}
 WEB = {
-    "records": ["index.html", "reader.css", "reader.js"],
+    "records": [
+        "index.html",
+        "katex.min.css",
+        "katex.min.js",
+        "markdown-it.min.js",
+        "message.js",
+        "reader.css",
+        "reader.js",
+    ],
     "processing": ["app.css", "app.js", "index.html"],
 }
 RAW = "019b0000-0000-7000-8000-000000000012"

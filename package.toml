@@ -9,6 +9,8 @@ files = [
     "launch", "main.py", "shared/runtime.py",
     "modules/records/main.py", "modules/records/records.py",
     "modules/records/web/index.html", "modules/records/web/reader.css", "modules/records/web/reader.js",
+    "modules/records/web/markdown-it.min.js", "modules/records/web/message.js",
+    "modules/records/web/katex.min.js", "modules/records/web/katex.min.css",
     "modules/processing/main.py", "modules/processing/processing.py",
     "modules/processing/web/index.html", "modules/processing/web/app.css", "modules/processing/web/app.js",
     "vendor/", "pyproject.toml", "uv.lock", ".python-version", "LICENSE",

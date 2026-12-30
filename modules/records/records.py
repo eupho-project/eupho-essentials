@@ -130,7 +130,22 @@ def _reading_view(record):
         raise Rejected('invalid-page')
     if 'ended_at' not in record or not isinstance(record['ended_at'], (str, type(None))):
         raise Rejected('invalid-page')
-    return {k: record[k] for k in (*fields, 'ended_at')}
+    view = {k: record[k] for k in (*fields, 'ended_at')}
+    # ACF v1 stores a display projection alongside private conversation metadata.
+    # Only mark complete, template-consistent messages. Never send data or a
+    # second copy of the body to the WebView, or join fragments by timestamp.
+    data = record.get('data')
+    if (record['type'] == 'ai_message' and record.get('format') == 'acf.message.v1'
+            and isinstance(data, dict) and data.get('role') in ('assistant', 'user')
+            and all(type(data.get(k)) is int and data[k] == 1
+                    for k in ('segment_index', 'segment_count'))):
+        speaker = '助手' if data['role'] == 'assistant' else '用户'
+        prefix = f'{speaker}（1/1）：'
+        body = data.get('body')
+        if (data.get('speaker') == speaker and isinstance(body, str) and body.strip()
+                and record['content'] == prefix + body):
+            view['message'] = {'role': data['role'], 'prefix': prefix}
+    return view
 
 
 async def browse(arguments, *, parent_id, user_context, call_core):
