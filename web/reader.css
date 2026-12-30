@@ -24,14 +24,14 @@
     --pine: var(--eupho-color-primary, light-dark(#366e61, #92c3b1));
     --clay: light-dark(#a66641, #e1af87);
     --slate: light-dark(#596b8a, #a0b8cb);
-    --mist: light-dark(#87ac9e, #6e9793);
+    --mist: light-dark(#87ac9e, #84aca8);
     --light: light-dark(#ecab74, #e9d8aa);
   }
 }
 * { box-sizing: border-box; border-radius: 0; }
 body, h2, h3, p { margin: 0; }
 body {
-  display: grid; grid-template-columns: 38% minmax(0, 1fr); grid-template-rows: auto auto minmax(0,1fr) auto;
+  display: grid; grid-template-columns: clamp(34%, 50% - 13.5rem, 40%) minmax(0, 1fr); grid-template-rows: auto auto minmax(0,1fr) auto;
   height: 100vh; height: 100dvh; overflow: hidden;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
   container-type: inline-size;
@@ -50,7 +50,11 @@ button:focus-visible, .pick:focus-within, #choices input:focus-visible, #seek:ha
   outline: 2px solid var(--eupho-color-focus, var(--green)); outline-offset: -2px;
 }
 button:active, .pick:active, #choices label:active { transform: scale(.94); transition-duration: .045s; color: var(--green); }
-nav, main, footer { grid-column: 2; min-width: 0; width: 100%; max-width: 37rem; padding-inline: 1.6rem var(--edge); }
+/* Share the space freed by the host sidebar, but cap the prose measure. */
+nav, main, footer {
+  grid-column: 2; min-width: 0; width: 100%; max-width: clamp(37rem, 39cqw + 9rem, 45.25rem);
+  padding-inline: 1.6rem var(--edge);
+}
 nav {
   display: flex; align-items: center; gap: 0 1.35rem; flex-wrap: wrap; padding-block: clamp(12px, 5vh, 60px) .9rem;
   font-size: .92rem; color: var(--muted);
@@ -60,6 +64,11 @@ nav [aria-pressed=true], nav .active { color: var(--green); font-weight: 600; }
 nav [aria-pressed=true]::after, nav .active::after {
   content: ''; background: currentColor; position: absolute; bottom: .25em; width: 1.22em; height: 2px;
 }
+/* Selection and keyboard focus are different states. Avoid a box plus a bar. */
+nav button:focus-visible, nav .pick:focus-within {
+  outline-width: 1px; outline-offset: -1px; background: var(--touch);
+}
+nav button:focus-visible::after, nav .pick:focus-within::after { display: none; }
 .pick { white-space: nowrap; }
 #date, #date::-webkit-calendar-picker-indicator, #dial {
   position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; padding: 0; cursor: pointer;
@@ -89,7 +98,8 @@ nav [aria-pressed=true]::after, nav .active::after {
 .range, .now { display: flex; justify-content: space-between; align-items: center; }
 #scale { width: 100%; height: 2.25rem; margin-block: .28rem; }
 #marks, #needle { vector-effect: non-scaling-stroke; stroke-width: 1.25px; stroke-linecap: butt; stroke: var(--green); }
-#marks { opacity: .55; }
+#midpoint { position: absolute; transform: translateX(-50%); }
+#marks { opacity: .71; stroke-width: 1.55px; }
 #needle { stroke-width: 3px; }
 #dial { cursor: ew-resize; touch-action: pan-y; }
 #dial:disabled { cursor: default; }
@@ -144,10 +154,13 @@ svg.flower { fill: currentColor; stroke-width: .65; color: var(--tone); opacity:
 .tone-2 { --tone: color-mix(in srgb, var(--clay), var(--green)); }
 /* The stem belongs to a single run. Every record starts at the same inset. */
 .run { position: relative; --stem: .59rem; }
-.run:has(.reply)::before {
-  content: ''; position: absolute; left: var(--stem); top: 1.93rem; bottom: 1.1rem;
-  width: 1px; background: color-mix(in srgb, var(--tone) 42%, var(--page));
+/* Join the markers, ending at the last diamond even on a long paragraph. */
+.run article:not(:last-child)::after {
+  content: ''; position: absolute; left: var(--stem); top: calc(.19rem + var(--line)/2 + .34rem);
+  bottom: calc(-.19rem - var(--line)/2 + .34rem); width: 1px; pointer-events: none;
+  background: color-mix(in srgb, var(--tone) 42%, var(--page));
 }
+.run article:first-child:not(:last-child)::after, .run article.open:not(:last-child)::after { top: calc(.31rem + var(--line)/2 + .78rem); }
 .run + .run:has(.reply), .run:has(.reply) + .run { margin-top: .25rem; }
 .run:has(.reply) + .run:has(.reply) { margin-top: .65rem; }
 .run:has(.reply) + .run:has(.reply)::after {
@@ -178,6 +191,11 @@ details[open] summary svg:last-of-type { transform: rotate(180deg); }
 .second { display: none; }
 @container (width >= 49rem) {
   .passage { padding-bottom: .75rem; }
+  h3[aria-current]::before {
+    content: ''; position: absolute; left: -.92rem; width: .4rem; height: .4rem;
+    transform: rotate(45deg); background: currentColor;
+  }
+  h3[aria-current]::after { background: linear-gradient(90deg, color-mix(in srgb, var(--green) 48%, var(--page)), var(--hair) 36%); }
   .almanac { padding-block: min(19vh, max(1rem, 34vh - 6.8rem)) min(15vh, max(1rem, 31vh - 6.7rem)); }
   .lines { --offset: 3.25rem; padding-left: var(--offset); }
   .second {
@@ -193,8 +211,11 @@ details[open] summary svg:last-of-type { transform: rotate(180deg); }
 .member:active { transform: none; }
 .member::before { content: none; }
 .entry { min-width: 0; overflow-wrap: anywhere; }
-.entry p { white-space: pre-wrap; text-wrap: balance; line-height: var(--eupho-line-height, 1.5); }
-article:not(.open) .entry p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.entry p { white-space: pre-wrap; text-wrap: pretty; line-height: var(--eupho-line-height, 1.5); }
+article:not(.open) .entry p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+article:not(.open) .entry:has(.clipped)::after {
+  content: '展开全文 ⌄'; display: block; color: var(--green); font-size: .84rem; padding-top: .12rem;
+}
 @keyframes unfurl { from { opacity: .3; transform: translateY(-.38rem); } }
 .detail { animation: unfurl .23s cubic-bezier(.19,.94,.39,1.2); display: flex; flex-wrap: wrap; gap: 0 1em; font-size: .82rem; line-height: 1.8; color: var(--muted); padding-top: .25rem; }
 .detail strong { color: var(--green); font-weight: 500; font-size: .82rem; }
@@ -206,17 +227,26 @@ article:not(.open) .entry p { display: -webkit-box; -webkit-box-orient: vertical
 main:has(#feed:empty) #history { padding-top: 18vh; }
 #retry, .actions button, footer button { color: var(--green); }
 footer { grid-row: 4; padding-bottom: env(safe-area-inset-bottom); gap: .9rem; min-height: 44px; }
-footer::before { content: ''; height: 1px; background: var(--hair); flex: 1; }
+footer::before { content: ''; flex: 1; }
+@container (width >= 49rem) {
+  footer { gap: 1.55rem; padding-block: min(1vh, .5rem) max(min(1vh, .5rem), env(safe-area-inset-bottom)); }
+  #refresh { gap: .34rem; }
+}
 #notice:empty, footer:has(#refresh[hidden])::before { display: none; }
 #notice { font-variant-numeric: tabular-nums; }
 #notice.update { order: -1; display: flex; align-items: center; gap: .5rem; color: var(--ink); }
 #notice.update::before { content: ''; width: .48rem; height: .48rem; transform: rotate(45deg); background: var(--clay); }
 #notice.update + #return { color: var(--green); background: var(--touch); padding-inline: .68em; }
 main.in-history {
-  mask-image: linear-gradient(black calc(100% - 1.45rem), transparent);
+  mask-image: linear-gradient(black calc(100% - .8rem), transparent);
 }
 @media (forced-colors: active) { main.in-history { mask-image: none; } }
-#refresh { width: 44px; margin-right: -10px; }
+footer #refresh { color: var(--muted); min-width: 44px; }
+@container (width < 49rem) {
+  footer::before { height: 1px; background: var(--hair); }
+  #midpoint, #refresh span { display: none; }
+  #refresh { margin-right: -10px; }
+}
 #return { font-weight: 550; gap: .25em; }
 #return svg { width: 1rem; }
 #refresh:not(:disabled):active svg { transform: rotate(-30deg); }

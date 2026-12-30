@@ -418,6 +418,69 @@ async function checkOpenTypes(page) {
   console.log('OK: open-ended types, simultaneous records across pages, keyboard details, reduced motion and index reset');
 }
 
+async function checkReflow(page) {
+  const settle = () => page.evaluate(() => new Promise(done =>
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done())))));
+  await page.addInitScript(() => {
+    const items = Array.from({length:80}, (_,i) => ({
+      id:String(i), type:'window_test', started_at:new Date(Date.UTC(2026,0,1,4,-i)).toISOString(), ended_at:null,
+      content:i === 0 ? '段落\n'.repeat(5)+'结尾' : i === 1 ? '一\n二\n三\n四\n五' : '雨'.repeat(170)
+    }));
+    window.eupho = Object.assign(new EventTarget(), {ready() {},call:() => ({items,next_cursor:null})});
+  });
+  const resize = async width => {
+    await page.setViewportSize({width,height:788});
+    await settle();
+  };
+  await resize(1188);
+  await page.goto(web);
+  await page.evaluate(() => document.documentElement.style.setProperty('--eupho-font-size-body','14px'));
+  await settle();
+  const body = page.locator('article .entry p');
+  const clipped = i => body.nth(i).evaluate(el => el.classList.contains('clipped'));
+  assert.equal(await clipped(-1),true);
+  assert.equal(await clipped(-2),false);
+  assert.equal(await clipped(0),true);
+  assert.equal(await page.innerText('#midpoint'),'11:21');
+  assert.equal((await page.getAttribute('#marks','d')).split('M').length-1,61);
+  assert.equal(await page.getAttribute('#dial','max'),'79');
+  await page.locator('article button').last().press('Enter');
+  await settle();
+  assert.equal(await clipped(-1),false);
+  await page.locator('article button').last().press('Enter');
+  await settle();
+  assert.equal(await clipped(-1),true);
+  const main = page.locator('main');
+  const tail = () => main.evaluate(m => m.scrollHeight-m.scrollTop-m.clientHeight <= 2);
+  await main.evaluate(m => { m.scrollTop = m.scrollHeight; });
+  await settle();
+  const width = async () => (await body.first().boundingBox()).width;
+  const before = await width();
+  await resize(1326);
+  assert.ok(await width() > before + 40);
+  assert.ok(await tail());
+  assert.equal(await clipped(0),false);
+  const activeTime = () => page.locator('h3[aria-current=time]').evaluate(el => el.firstChild.data);
+  assert.equal(await activeTime(),'12:00');
+  const anchor = page.locator('article').nth(43);
+  await anchor.evaluate(el => el.scrollIntoView({block:'start'}));
+  await settle();
+  const y = async () => (await anchor.boundingBox()).y;
+  const original = await y();
+  for (const w of [1188,1326,1188]) {
+    await resize(w);
+    assert.ok(Math.abs(await y()-original)<2, `row moved after resize to ${w}`);
+    assert.equal(await activeTime(),'11:24');
+    assert.equal(await page.innerText('#position'),await activeTime());
+  }
+  await resize(390);
+  assert.equal(await page.isVisible('#midpoint'),false);
+  assert.equal(await clipped(0),true);
+  assert.ok(await page.isVisible('#refresh'));
+  await page.close();
+  console.log('OK: five-line disclosure, dense minute scale, desktop sidebar reflow and tail anchoring');
+}
+
 async function run(browser) {
   const errors = [];
   async function open(timezoneId = 'Asia/Shanghai') {
@@ -431,6 +494,7 @@ async function run(browser) {
   await checkReadingPosition(await open());
   await checkFilters(await open());
   await checkOpenTypes(await open());
+  await checkReflow(await open());
   const page = await open();
   for (const [width, height] of [[1280,870],[390,844],[320,640]]) {
     await page.setViewportSize({width,height});
@@ -453,7 +517,7 @@ async function run(browser) {
         line:parseFloat(getComputedStyle(document.querySelector('section:last-child [data-kind=note] p')).lineHeight),
       };
     });
-    assert.ok(Math.abs(layout.long - layout.line * 2) < 2);
+    assert.ok(layout.long > layout.line * 2 && layout.long <= layout.line * 5 + 1);
     assert.ok(layout.type.right <= layout.text.left);
     assert.ok(layout.row.height <= 50, `row too tall: ${layout.row.height}`);
     if (width > 720) {
@@ -477,7 +541,9 @@ async function run(browser) {
       await page.screenshot({path:`dist/reader-${width}.png`});
     }
     await page.locator('[data-kind=note] p').last().click();
-    assert.ok(await page.locator('[data-kind=note] p').last().evaluate(el => el.clientHeight) > layout.long);
+    const full = await page.locator('[data-kind=note] p').last().evaluate(el => el.getBoundingClientRect().height);
+    assert.ok(Math.abs(layout.long - Math.min(full, layout.line * 5)) < 2);
+    assert.ok(await page.isVisible('article.open .detail'));
     await page.getByRole('button',{name:'收起'}).click();
     await page.locator('main').evaluate(main => { main.scrollTop = main.scrollHeight; });
     await page.getByText('已读到最早一条').waitFor();
