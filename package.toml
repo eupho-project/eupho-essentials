@@ -2,22 +2,26 @@ manifest_version = 1
 
 [package]
 namespace = "eupho"
-id = "records"
+id = "essentials"
+name = "Eupho 基础应用"
 version = "0.1.0"
 files = [
-    "launch", "main.py", "records.py",
-    "web/index.html", "web/reader.css", "web/reader.js",
+    "launch", "main.py", "shared/runtime.py",
+    "modules/records/main.py", "modules/records/records.py",
+    "modules/records/web/index.html", "modules/records/web/reader.css", "modules/records/web/reader.js",
+    "modules/processing/main.py", "modules/processing/processing.py",
+    "modules/processing/web/index.html", "modules/processing/web/app.css", "modules/processing/web/app.js",
     "vendor/", "pyproject.toml", "uv.lock", ".python-version", "LICENSE",
 ]
 
 [[modules]]
-id = "main"
+id = "records"
 name = "记录"
 description = "按时间浏览自己的记录，按日期查看和展开全文。"
 version = "0.1.0"
 protocol = "1.0"
 pipe = true
-command = ["./launch"]
+command = ["./launch", "records"]
 startup_timeout_ms = 300000
 
 [modules.provides]
@@ -26,4 +30,22 @@ startup_timeout_ms = 300000
 [[modules.requires]]
 service = "eupho.context"
 version = "3.3"
+optional = false
+
+[[modules]]
+id = "processing"
+name = "处理任务"
+description = "查看自己的处理任务、处理结果、来源原件信息和在线处理器。"
+version = "0.1.0"
+protocol = "1.0"
+pipe = true
+command = ["./launch", "processing"]
+startup_timeout_ms = 300000
+
+[modules.provides]
+"eupho.app" = ["3.0"]
+
+[[modules.requires]]
+service = "eupho.context"
+version = "3.1"
 optional = false

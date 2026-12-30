@@ -6,7 +6,7 @@ const {resolve} = require('node:path');
 const {execFileSync} = require('node:child_process');
 const url = file => pathToFileURL(resolve(__dirname, '..', file)).href;
 const preview = url('dist/Eupho-Records.html');
-const web = url('web/index.html');
+const web = url('modules/records/web/index.html');
 
 // Compare rendered colors, not token strings: OS preference and host can disagree.
 function contrast(fg, bg) {
@@ -836,7 +836,7 @@ async function run(browser) {
     calls.push(args);
     return JSON.parse(execFileSync('python3', ['-B', '-c', `
 import asyncio, json, sys
-from records import browse
+from modules.records.records import browse
 async def read(**kwargs):
     assert kwargs['method'] == 'read_records'
     q = kwargs['arguments']['filter']

@@ -1,98 +1,102 @@
-# Eupho 记录
+# Eupho Essentials · 基础应用
 
-`eupho.records.main` 是一个只读本人记录的 WebView 应用，也是 Eupho 的 WebView 业务示例。按事件开始时间从早到晚阅读，支持类别多选、日历、自动翻页、刷新、展开长文。不限定记录类型，不显示结构化数据，不访问来源原件，也没有修改、删除或外发功能。
+一次安装，两个独立的只读 WebView 应用。**记录**用来读个人记录，**处理任务**用来检查数据处理情况。可只启用其中一个，也可以同时使用。两者都不派单、不修改记录、不读取原始文件内容、不外发数据。
 
-适配 `eupho.app` **3.0**、`eupho.context` **3.3** 和 WebView Runtime **1.0**。需要支持 Pipe 1.0 的 Tenon、支持上述服务的 Core 和对应的 `dev0-3` 客户端；旧版声明式页面宿主不能运行此应用。安装目标是 Server，不是浏览器或手机。
+| 应用 | 完整模块 ID | 最低 `eupho.context` | 个人授权 |
+| --- | --- | --- | --- |
+| [记录](modules/records/README.md) | `eupho.essentials.records` | 3.3 | `records.read` |
+| [处理任务](modules/processing/README.md) | `eupho.essentials.processing` | 3.1 | `processing.read`；按需另授 `raw_data.read_metadata` |
 
-**先升级 Core，再更新 Records。** 最低需要 [Core 0.20.0（#179）](https://github.com/eupho-project/eupho-server/pull/179) 提供的 [Context 3.3 记录开始时间分布](https://github.com/eupho-project/eupho-server/blob/ba2eef7ccc580b173d828a141e44458f64294866/docs/protocol/context.md#调用-record_histogram)。目录、分布和正文共用 `records.read`，无需新增权限。
+[软件包](package.toml) `eupho.essentials` 是安装、升级和卸载单元。两个模块均提供 `eupho.app` 3.0，各自运行在单独的进程中，有各自的服务许可、用户授权、缓存和前端 ZIP。两个入口都需要支持 WebView Runtime 1.0 和 HTTP `dev0-3` 的客户端。建议使用 [Core 0.20.0](https://github.com/eupho-project/eupho-server/tree/ba2eef7ccc580b173d828a141e44458f64294866) 或兼容版本运行整包。
 
-## 先离线体验
+## 离线预览
+
+无需登录、服务器或打包工具。用 Python 3.11+ 在仓库根执行：
 
 ```sh
-python3 preview/build.py
+python3 -B preview/build.py
 ```
 
-用浏览器打开生成的 `dist/Eupho-Records.html`。它在真实阅读界面内使用 14 条合成记录（含 2 条默认隐藏的基础记录），不连接服务器。应用显示名为「记录」，标题和主导航由宿主提供。顶部可切换「全部」「今天」或选日期，打开、切换日期或更改筛选后定位至当前范围的末屏。向上翻看历史，向下顺着时间读；点击「回到最新」直达当前范围的末屏；末页还在时保留展开状态，否则直接读取最新一页。点击当前范围或底栏的刷新记录按钮可重新查询。单条正文默认显示至多五行，仅在有省略时提示「展开全文」。点击记录可在原位展开全文、类型原名、精确到秒的起止时间和时长；再点一次收起。键盘也可以聚焦行首标记操作。
+打开 `dist/Eupho-Records.html` 或 `dist/Eupho-Processing.html`。两个文件分别给实际界面注入合成数据，能直接在浏览器里试用。**不要将预览当作正式入口。** 正式模块只交付各自的 HTML、CSS 和 JS，无宿主时不会载入演示数据或自行联网。
 
-- 时间尺从当地零点延伸至次日零点。打开时同时查询最新一页和当天完整的分钟分布；「全部」视图遇到其他日期，日历与分布跟随正在阅读的那一天。每根刻度合计 15 分钟内开始的记录，空白时段不压缩。「当日」显示当前筛选下全天的原始条数，折叠、展开和翻页不会改变分布。
-- 点击或横向拖动时间尺预览时间，松手后定位到最近有记录的分钟，再上下滚动细读。左右键按有记录的分钟移动。已载入的完整分钟可直接定位，无需下载中间几百条记录。统计失败时不伪造空分布，仍可按时间定位、阅读或刷新。
-- 同一分钟内，相邻同类记录按时间间隔排版，间隔不超过 4.5 秒的记录可连续排版，每段最多 4 条。每条单独排版。秒数在正文左侧对齐，极窄窗口和大字号下优先保留正文空间，点开仍可看精确时间。相邻记录的类型、开始时间和结束时间均完全相同时，折成一行并附条数，点开可逐条查看，不对原始记录做合并或删除。
-- 时间按设备时区显示，跨午夜的记录只列在开始日；查询窗口是当地连续两个零点组成的半开区间。
+## 从独立包迁移
 
-点击「类别」，勾选一种或多种记录后点「应用」。未全部勾选时点「全选」勾选列表中的所有类别（含基础记录）；全选后点「清空」取消全部勾选，再点「恢复默认」回到默认视图。关闭弹窗不应用更改。按日期切换、刷新和续页都保留类别，点「清除筛选」保留日期并恢复默认视图。每次打开弹窗都向 Core 查询本人现有记录的类别，与当前日期、已加载的记录无关。类别原样显示服务端返回的类型名，没有预设类别表或逐类型样式。花形标记由名称统一生成，在筛选和正文中一致，可能相似或重复；以类型名为准。离线预览从全部合成记录生成目录。未限制类别时默认隐藏基础记录；限制类别时，只有明确勾选 `base` 才显示它。
+这不是对旧包执行 `upgrade`。新包改变了模块身份，**原有授权不会自动转移**。
 
-每页请求最多 100 条，Core 先筛选再分页；内容较大时可能按 768 KiB 预算提前截页。初次读取按开始时间倒序分页，页面按正序显示。远距离跳转时并行读取目标分钟前后的两页，就绪后一起替换正文；失败时保留原阅读位置。距任一有后续内容的边缘 200 像素以内时自动加载，向上插入时保留阅读位置，向下追加时不跳到新页末尾。首屏未填满或窗口变大时也会自动补页。加载失败暂停续页，点「重试」从原位置继续；切换日期、刷新或更改类别筛选则重新查询。
+| 原包 / 原模块 | 新模块 |
+| --- | --- |
+| `eupho.records` / `eupho.records.main` | `eupho.essentials.records` |
+| `eupho.processing` / `eupho.processing.main` | `eupho.essentials.processing` |
 
-页面在前台时每分钟通过原有 `browse` 接口检查当前日期与类别范围的第一页。发现不在原首屏和当前阅读窗口中的记录后，底栏显示「有新记录」，不自动刷新或移动阅读位置。点击「查看最新」才重新查询并定位到末屏。检查不跟进游标，不是实时推送，超出第一页的历史补录或旧记录修改需手动刷新查看。
+1. 记下旧版提交、启用状态和许可。在测试实例先核对新包，保留旧包作为回退选项。记录、原件和处理历史仍由 Core 持有，不需要导出、重建或重算。
+2. 按下节安装新包。切换时停用相应的旧模块，避免目录里出现两个同名入口。不要撤销其他 App 仍依赖的 Core 侧服务许可。
+3. 只启用所需的新模块。更新部署脚本、自动化及收藏中的模块 ID，按账号分别确认新应用和权限。退出旧页面，从目录重新打开；不要复用旧的应用修订、上下文或客户端分区。
+4. 验证浏览、筛选和权限后，再决定是否撤销旧授权、卸载旧包。归档 GitHub 仓库不会改变现有部署。回退时停用对应的新模块，恢复旧模块及其必要许可，核对账号授权后重开。**卸载 Essentials 会同时移除两个模块**，只想关闭一个时用 `disable`。
 
-**不要分发预览 HTML 作为应用前端。** [安装清单](package.toml)只交付运行文件，前端逐项列出 [web/](web/) 内三个文件；不含预览、测试和开发环境。单独打开 [Web 入口](web/index.html) 时没有 Bridge，不会加载模拟数据或自行联网。
+## 安装到已有的测试实例
 
-## 从源码安装
+在 Linux x86_64 或 aarch64 使用兼容的 [Tenon](https://github.com/eupho-project/tenon-host/blob/c50420568430a77ce798113a0893a6cf4bf39757/docs/reference/cli.md)、Bash、Git、`/proc`、GNU 常用工具、`flock`、`tar` 和 gzip。使用实例运行账号；`ROOT` 为已初始化、停机、已安装 Core 且与源码互不包含的运行根绝对路径。在本仓库根操作。先核对源码、[交付白名单](package.toml)、[启动器](launch)、随包资源和本次完整指纹。
 
-1. 准备 Linux x86_64 或 aarch64、Bash、`/proc`、GNU 常用工具、`flock`、`tar`、gzip 和 Git。以实例运行账号操作已安装兼容 Core 的测试实例，`ROOT` 是**与源码目录互不包含**的实例根绝对路径。在 Records 仓库根检查来源、代码、依赖和实际交付指纹。`vendor/` 会递归交付，勿放入私有文件。
+```sh
+tenon --root "${ROOT:?}" inspect .
+# 审核后手动设置 FINGERPRINT 为本次完整 sha256-v1:…
+tenon --root "$ROOT" install . --yes --expected-fingerprint "${FINGERPRINT:?}"
+```
 
-   ```sh
-   tenon --root "${ROOT:?}" inspect .
-   # 人工核对并设置 FINGERPRINT 为本次完整 sha256-v1:...；不匹配时重新审阅
-   tenon --root "$ROOT" install . --approve --expected-fingerprint "${FINGERPRINT:?}"
-   ```
+首次运行可能联网准备 Python 3.14.8 和已锁定的 SDK。可在**本次安装后的包目录**中预热。两个缓存独立，即使同包也不要共用虚拟环境。以记录为例，处理任务将 `app` 改为 `processing`：
 
-2. 可选预热：从**本次已安装的包根**（`$ROOT/packages/eupho.records/` 下对应版本目录）执行。首次缺少 Python 3.14.8 或锁定 SDK 时需要联网；保留同机解释器和专属缓存后可离线启动。不需要预装 uv。
+```sh
+app=records
+cache="${ROOT:?}/cache/eupho.essentials.$app"
+mkdir -p -m 700 "$cache"
+env -i TENON_MODULE_CACHE="$cache" ./launch "$app" --prewarm
+```
 
-   ```sh
-   cache="${ROOT:?}/cache/eupho.records.main"
-   mkdir -p -m 700 "$cache"
-   env -i TENON_MODULE_CACHE="$cache" ./launch --prewarm
-   ```
+仅补充缺失的服务许可，已启用的模块跳过 `enable`。只要一个应用时，将循环中的列表改成所需的一项。
 
-   [启动器](launch)校验[随包 uv 0.13.6](vendor/README.md) 归档和可执行文件，在模块缓存内加锁、先离线后按锁同步环境。准备命令不占协议标准输入输出，不继承 Pipe 交付套接字；正常启动保留原进程和交付通道，执行 `python -IB main.py`。启动总时限为 300 秒。预热不运行应用。
+```sh
+tenon --root "$ROOT" grant eupho.core.main consume eupho.app
+tenon --root "$ROOT" grant eupho.core.main provide eupho.context
+tenon --root "$ROOT" enable eupho.core.main
+for app in records processing; do
+    id="eupho.essentials.$app"
+    tenon --root "$ROOT" grant "$id" provide eupho.app
+    tenon --root "$ROOT" grant "$id" consume eupho.context
+    tenon --root "$ROOT" enable "$id"
+done
+tenon --root "$ROOT" run
+```
 
-3. 审核并授予下列 Tenon 服务许可（已有的无需重复），启用模块并按实例流程启动宿主：
+检查 `status` 和客户端在线目录。Tenon `Ready` 不等于 Core 已准入，服务许可不等于个人授权。每个账号在客户端分别启用和授权两个应用。只看任务不必允许读取原件元数据。
 
-   ```sh
-   tenon --root "$ROOT" grant eupho.core.main consume eupho.app
-   tenon --root "$ROOT" grant eupho.records.main provide eupho.app
-   tenon --root "$ROOT" grant eupho.core.main provide eupho.context
-   tenon --root "$ROOT" grant eupho.records.main consume eupho.context
-   tenon --root "$ROOT" enable eupho.core.main
-   tenon --root "$ROOT" enable eupho.records.main
-   ```
+## 维护与验证
 
-4. **服务许可不代替用户授权。** 由用户在客户端启用应用并决定是否授予 `records.read`。拒绝授权时不应看到记录。变更授权后由用户手动刷新；切号、关闭或换绑时由宿主废止旧页面与 Bridge。
+- [入口](main.py)只接受来自清单的固定子命令。每个进程只导入对应的业务模块。[共享运行层](shared/runtime.py)按模块路径打包，通过 Pipe 交付前端；用户上下文、绑定、父调用编号和截止时间仅属于本次调用。页面不接触 Bearer，也不直连 Core。
+- 两个应用不共享业务状态，不互相调用。权限变化、关闭和离开时清屏并丢弃迟到响应。账号切换、换绑和销毁时还需要客户端废止旧 Bridge。参考 [App 协议](https://github.com/eupho-project/eupho-server/blob/ba2eef7ccc580b173d828a141e44458f64294866/docs/protocol/app.md)、[Context 3.3](https://github.com/eupho-project/eupho-server/blob/ba2eef7ccc580b173d828a141e44458f64294866/docs/protocol/context.md) 和 [WebView 候选契约](https://github.com/eupho-project/eupho-server/blob/ba2eef7ccc580b173d828a141e44458f64294866/docs/proposals/webview.md)。
+- 从最新 `dev` 创建工作分支并向 `dev` 提 PR。使用合成数据；改共享层时同时验证两个应用。新增前端资源时更新交付白名单和 ZIP 断言。预览、文档、测试不进入安装包。
 
-## 开发：一次读取经过哪里
-
-- [服务入口](main.py)使用[固定版本 Tenon Python SDK](https://github.com/eupho-project/tenon-host/tree/96370915c357f82a95ceff36e7044dec2296bc99/sdk/python)；不监听 HTTP。模块启动时一次性生成确定性 ZIP（路径升序、固定时间和权限、Store，根目录含 `index.html`）。`describe({})` 给出 `frontend.default` 的运行时、字节数和 SHA-256，只导出 `browse`、`histogram` 和 `record_types`，三者均声明 `records.read`。添加静态资源须同步更新清单和[交付测试](tests/test_module.py)。
-- `get_frontend({entry, pipe_id})` 只接受 `default`。SDK 核对来自 `eupho.core.main` 的实例、服务、版本和相对 Core 的 `receive` 方向。领取写端后先回复 `{accepted:true}`，再异步写同一份 ZIP 并关闭。由 Core 和客户端校验归档，接手不等于完整交付。
-- [阅读界面](web/reader.js)订阅 `window.eupho` 事件并调用 `ready()`，使用 `window.eupho.call('browse', input)`。默认传 `{}`，指定日期加 `start`、`end`（UTC ISO 字符串），翻页加 `cursor`。选择类别时传 `types`（非空类型名数组，例如 `['speech', 'location']`），基础记录与其他类别一样通过 `types` 选择。切换筛选重置游标，不接受页面指定 `limit`。
-- 跳转时 `browse` 另传一对参数 `pivot`（目标分钟的 UTC 起点）和 `side`。`before` 取起点严格早于 `pivot` 的记录，倒序向前翻；`after` 含 `pivot`，正序向后翻。保留原先的日期与类别约束，两侧独立使用各自的游标，最后按 ID 去重。午夜前的空区间在应用端直接返回空页。
-- `histogram` 接受 `start`、`end` 和可选 `types`，通过 `record_histogram` 查询，固定 `filter.interval_seconds: 60` 和 `time_match: starts_in`。验证边界、间隔、桶数、非负整数和合计后只交付 `{counts,total}`。统计和列表不共享快照，数据变化后可手动刷新。
-- 筛选弹窗通过 `window.eupho.call('record_types', {})` 读取类型目录，应用只接受可选的 `cursor`，通过本次授权的 `read_record_types` 返回 `{items, next_cursor}`。每页最多 100 个去重升序的名称，目录游标与正文分开。所有页读完后才展示可选项，读取失败可重试，不用预设类别或正文猜测补齐。关闭弹窗丢弃未提交的选择和迟到结果。
-- Core 通过 `call({subject, method, input, user_context})` 交付。只有 `input` 来自页面；[业务函数](records.py)沿用当前绑定、父调用编号和短期 `user_context` 调用 `read_records`，固定 `limit: 100`。默认传 `exclude_type: ['base']`，指定类别时传 `type` 并集。以 `next_cursor` 而非条数判断末页；单条超限时不反复减半请求。
-- `browse` 回执为 `{status:200, body:{items,next_cursor,skipped}}`，单条只保留 `id/type/content/started_at/ended_at`。仅非定位查询默认排除基础记录且第一页没有结果时，在同一时间范围额外查询一页 `type: ['base']`，仅用 `skipped` 返回该页份数；还有后续页则加 `at_least: true`，显示「至少」，不把局部计数当总数。其他查询的 `skipped` 为 0。业务拒绝为 `{error:{code,message}}`，不透传内部诊断。
-- `permissionchange`、关闭或访问被拒时清空视图、游标和类别目录，丢弃迟到响应，不自动重放。页面不持久化记录。[样式](web/reader.css)优先使用宿主 `--eupho-` 变量，离线预览跟随系统深浅色。日历旁的山水按当前阅读日期在本地绘制，窄屏改为横幅，不读取记录正文，不加载外部图片。强制颜色模式和打印时隐藏插图；减少动态效果模式下关闭过渡和动画。
-
-## 离线测试
-
-业务函数、预览构建仅需 Python 3.11+ 标准库。完整模块测试在 Linux 使用 Python 3.14.8 和锁定 SDK。先在开发环境准备依赖（冷缓存需要联网）：
+在仓库根执行，Chromium 需另行准备：
 
 ```sh
 uv sync --locked --no-dev --no-install-project
-npm install --no-save --no-package-lock playwright-core@1.66.1
-```
-
-准备好本地 Chromium 后，以下步骤无需服务器、真实用户或数据库：
-
-```sh
 uv lock --check --offline
 bash -n launch
 .venv/bin/python -B -W error -m unittest discover -s tests -v
 python3 -B preview/build.py
-CHROMIUM=/path/to/chromium node tests/reader.cjs
+npm install --ignore-scripts --no-save --no-package-lock playwright-core@1.66.1
+export CHROMIUM=/absolute/path/to/chromium
+node tests/reader.cjs
+node tests/browser.cjs
 ```
 
-[模块测试](tests/test_module.py)在子进程中驱动真实 SDK、Unix 交付通道与匿名管道，模拟 Host 和 Core，检查归档、来者、两个合成用户的乱序回调、换绑和错误脱敏。[浏览器测试](tests/reader.cjs)检查桌面与窄屏、正序与跨日补页定位、新记录提示、完整分布、拖动与键盘跳转、双向独立续页、触屏与重复小时、未知类型与跨页折叠、100+1 条续页、类别目录分页与失败重试、类别多选、日期、夏令时、长文、纯文本、撤权和迟到响应。这些不代替真实 Core 授权与客户端隔离验收。联调时使用独立实例及两个合成账号，逐一核对未授权、各自的日期与分页、在途撤权、切号后无旧记录以及两端归档摘要一致。
+[双模块联调](tests/live.py)需要已审阅的 Core `ba2eef7` 及其开发依赖、Tenon `c504205` 可执行文件。本项目和 Core 锁定同一 [Python SDK](https://github.com/eupho-project/tenon-host/tree/b2a6767ccabf648ef1b9d20d6e86dabde135858a/sdk/python)。按 [Core 测试说明](https://github.com/eupho-project/eupho-server/blob/ba2eef7ccc580b173d828a141e44458f64294866/docs/modules/testing.md)准备环境；用非 root 用户，设置 `CORE` 为 Core 检出根，`TENON` 为宿主程序绝对路径。脚本会**实际安装和执行**两份源码包和 Core 自带的合成处理器，使用临时 Tenon 根、私有 PostgreSQL、回环 HTTP 及两名合成用户，不接受外部实例地址。
 
-## 许可证
+```sh
+"${CORE:?}/.venv/bin/python" -B tests/live.py --core "$CORE" --tenon "${TENON:?}"
+```
 
-本项目采用 [Apache License 2.0](LICENSE)。启动器改自 [Eupho Package Template db409b1](https://github.com/eupho-project/eupho-package-template/tree/db409b1af1ca0f43c61317741db582f3a5c0a7dc)；uv 的来源和许可证见[随包说明](vendor/README.md)。
+验证两份 ZIP、模块独立启停与撤权、账号隔离、记录目录与时间分布、处理缺口和任务分页。浏览器模拟和宿主联调不替代 Desktop / Phone 真机验收。
+
+## 来源与许可
+
+首次合并保留 [Records `c7434b7`](https://github.com/eupho-project/eupho-records/tree/c7434b798604b1c18bad5f70d542d2e6da0a03d2) 与 [Processing `0edee84`](https://github.com/eupho-project/eupho-processing/tree/0edee84fef71d43a2a0311b7b90d5af2074fd068) 两条 Git 历史。两者原有业务实现和页面分开保留；启动、协议交付、测试和预览适配同包双模块。沿用 [Apache-2.0](LICENSE)。启动器源自 [Eupho Package Template](https://github.com/eupho-project/eupho-package-template/tree/db409b1af1ca0f43c61317741db582f3a5c0a7dc)，随包 uv 的来源和许可见 [vendor](vendor/README.md)。

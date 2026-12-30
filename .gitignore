@@ -1,5 +1,8 @@
-/dist/
-/node_modules/
-/.venv/
+.venv/
+.check/
+node_modules/
+dist/
 __pycache__/
-*.pyc
+*.py[cod]
+.ruff_cache/
+.DS_Store

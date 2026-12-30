@@ -1,11 +1,13 @@
 #!/bin/bash
-# Adapted from eupho-package-template db409b1 (Apache-2.0) for one SDK App.
+# Adapted for Eupho Essentials from eupho-records 4c3cc8c (Apache-2.0),
+# originally adapted from eupho-package-template db409b1 (Apache-2.0).
 set -eu
 umask 077
 export PATH=/usr/local/bin:/usr/bin:/bin
 cache=${TENON_MODULE_CACHE:?TENON_MODULE_CACHE must point to a private module cache}
 case "$cache" in /*) ;; *) exit 2 ;; esac
 [ -d "$cache" ] && [ ! -L "$cache" ] || exit 2
+case "${1-}" in records|processing) module=$1; shift ;; *) exit 2 ;; esac
 prewarm=no
 if [ "${1-}" = --prewarm ]; then
     prewarm=yes
@@ -42,4 +44,4 @@ export UV_PYTHON_INSTALL_DIR="$cache/python" UV_NO_PROGRESS=1 GIT_TERMINAL_PROMP
     "$uv" "$@" --offline 2>/dev/null || "$uv" "$@"
 ) </dev/null >&2
 [ "$prewarm" = no ] || exit 0
-exec "$UV_PROJECT_ENVIRONMENT/bin/python" -IB main.py
+exec "$UV_PROJECT_ENVIRONMENT/bin/python" -IB main.py "$module"
