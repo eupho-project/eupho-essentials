@@ -267,11 +267,11 @@
 
   function resetIndex() {
     cancelAnimationFrame(frame);
-    frame = displayed = activePart = dragging = null;
+    frame = displayed = activePart = dragging = bookmark = null;
     minutes.length = 0;
     $('calendar').hidden = $('seek').hidden = true;
     $('number').removeAttribute('datetime');
-    for (const id of ['number','month','weekday','position','earliest','latest','total']) $(id).textContent = '';
+    for (const id of ['number','month','weekday','position','earliest','midpoint','latest','total']) $(id).textContent = '';
     dial.removeAttribute('aria-valuetext');
     dial.max = dial.value = 0;
     $('marks').removeAttribute('d');
@@ -301,19 +301,32 @@
       $('total').textContent = `已载入 ${count} 条`;
       dial.max = n-1;
       dial.disabled = n === 1;
-      // Each minute gets one stop. Thin out only the paint, never the stops.
+      // Use an actual stop, not the midpoint of elapsed time across gaps.
+      const mid = Math.floor((n-1)/2);
+      $('midpoint').textContent = n >= 7 ? parts[mid].label : '';
+      $('midpoint').style.left = `${xAt(n,mid)/6}%`;
+      // Keep all stops on the dial. For dense days draw the peak in each
+      // bucket, scaled to this day so busy minutes don't all hit a ceiling.
+      const bars = Array(Math.min(n,61)).fill(0);
+      parts.forEach(({count},i) => {
+        const bin = Math.round(i*(bars.length-1)/Math.max(1,n-1));
+        bars[bin] = Math.max(bars[bin],count);
+      });
+      const peak = Math.max(...bars);
       const ticks = [];
-      const steps = Math.min(60,Math.max(1,n-1)*5);
-      for (let i=0; i<=steps; i++) {
-        const j = i*(n-1)/steps;
-        const height = Number.isInteger(j) || steps === 60
-          ? Math.min(34, 12+6*Math.log2(parts[Math.round(j)].count)) : 7;
-        ticks.push(`M${xAt(n,j)} ${24-height/2}v${height}`);
-      }
+      const divisions = n <= 10 ? 5 : n <= 25 ? 2 : 1;
+      bars.forEach((value,i) => {
+        const height = 5 + 31*Math.sqrt(value/peak);
+        ticks.push(`M${xAt(bars.length,i)} ${24-height/2}v${height}`);
+        if (i === 0) return;
+        for (let j=1; j<divisions; j++) ticks.push(`M${xAt(n,i-j/divisions)} 21v6`);
+      });
       $('marks').setAttribute('d',ticks.join(''));
     }
     if (activePart === part && activeLength === n) return;
+    activePart?.block.firstElementChild.removeAttribute('aria-current');
     activePart = part;
+    part.block.firstElementChild.setAttribute('aria-current','time');
     activeLength = n;
     dial.value = n-1-part.index;
     dial.setAttribute('aria-valuetext',part.label);
@@ -382,16 +395,40 @@
     }
     sought = null;
     if (atEnd()) return showMinute(minutes[0]);
+    // Switch when the next heading occupies most of the sticky slot. Scroll
+    // padding can otherwise leave a sliver of the previous minute selected.
+    const handoff = top + minutes[0].block.firstElementChild.offsetHeight / 2;
     let lo = 0, hi = minutes.length-1;
     while (lo < hi) {
       const mid = (lo+hi)>>1;
-      if (minutes[mid].block.getBoundingClientRect().top > top+1) lo = mid+1;
+      if (minutes[mid].block.getBoundingClientRect().top > handoff) lo = mid+1;
       else hi = mid;
     }
     showMinute(minutes[lo]);
   }
+  // The host sidebar changes line breaks in every preceding paragraph. Keep
+  // the first visible record in place, or follow the tail if already there.
+  let bookmark;
   function scheduleSync() {
-    if (!frame) frame = requestAnimationFrame(() => { frame = null; syncIndex(); });
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      if (!minutes.length || dragging) return;
+      const box = main.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      if (bookmark && bookmark.width !== box.width) {
+        if (bookmark.tail) {
+          alignTail();
+          main.scrollTop = main.scrollHeight;
+        } else if (bookmark.row?.isConnected) {
+          main.scrollTop += bookmark.row.getBoundingClientRect().top - box.top - bookmark.offset;
+        }
+      }
+      syncIndex();
+      const y = box.top + activePart.block.firstElementChild.offsetHeight + 6;
+      const row = document.elementFromPoint(box.left + box.width/2,y)?.closest('article,summary,.passage');
+      bookmark = {width:box.width,tail:atEnd(),row,offset:row?.getBoundingClientRect().top - box.top};
+    });
   }
   main.addEventListener('scroll',scheduleSync,{passive:true});
   dial.onpointerdown = event => {
@@ -481,10 +518,16 @@
     const changes = [];
     for (const {target,contentRect} of entries) {
       const multiline = contentRect.height > parseFloat(getComputedStyle(target).lineHeight)+1;
-      if (multiline !== target.classList.contains('flowing')) changes.push([target,multiline]);
+      const clipped = multiline && target.scrollHeight > target.clientHeight + 1;
+      if (multiline !== target.classList.contains('flowing') || clipped !== target.classList.contains('clipped')) {
+        changes.push([target,multiline,clipped]);
+      }
     }
     if (changes.length) preservePosition(() => {
-      for (const [target,multiline] of changes) target.classList.toggle('flowing',multiline);
+      for (const [target,multiline,clipped] of changes) {
+        target.classList.toggle('flowing',multiline);
+        target.classList.toggle('clipped',clipped);
+      }
     });
   });
   function article(item,start) {
