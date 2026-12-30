@@ -30,7 +30,7 @@
   $('today').onclick = () => select(key(new Date()));
   $('date').onchange = e => select(e.target.value);
   $('refresh').onclick = () => select(selected);
-  function select(date) {
+  function select(date,returning = false) {
     selected = date;
     const today = date === key(new Date());
     $('all').setAttribute('aria-pressed', !date);
@@ -42,7 +42,7 @@
     if (date) Object.assign(filter,bounds(date));
     clear();
     main.scrollTop = 0;
-    load(older);
+    load(older,returning);
     distribution(date || key(new Date()));
   }
 
@@ -411,6 +411,40 @@
     }
     feed.style.marginBottom = space > 0 && space < Math.min(76,main.clientHeight/5) ? `${space}px` : '';
   }
+  // Move the scrollport, not scrollTop: paging and the minute index see only
+  // the destination. Its parent clips the motion clear of the dial and footer.
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let slide, slideTop;
+  function stopSlide() {
+    if (!slide) return;
+    slide.cancel();
+    slide = null;
+    scheduleSync();
+  }
+  function slideIn(distance) {
+    stopSlide();
+    if (reducedMotion.matches || document.hidden || !main.animate || Math.abs(distance) < 2) return;
+    const travel = Math.min(Math.abs(distance),main.clientHeight * .22,144);
+    const y = Math.sign(distance) * travel;
+    slideTop = main.scrollTop;
+    slide = main.animate([
+      {transform:`translateY(${y}px)`,opacity:.32},
+      {transform:'translateY(0)',opacity:1}
+    ],{duration:170 + travel,easing:'cubic-bezier(.18,.76,.24,1)'});
+    slide.onfinish = event => {
+      if (event.target === slide) slide = null;
+      scheduleSync();
+    };
+  }
+  reducedMotion.addEventListener('change',stopSlide);
+  for (const event of ['wheel','touchmove','keydown']) {
+    main.parentElement.addEventListener(event,stopSlide,{passive:true});
+  }
+  function slideTo(move) {
+    const top = main.scrollTop;
+    move();
+    slideIn(main.scrollTop - top);
+  }
   function toLatest() {
     sought = null;
     if (minutes.length) showMinute(minutes[0]);
@@ -421,8 +455,8 @@
   $('return').onclick = () => {
     main.focus({preventScroll:true});
     jump = jumpFailed = null;
-    if (hasUpdates || newer.cursor) select(selected);
-    else toLatest();
+    if (hasUpdates || newer.cursor) select(selected,true);
+    else slideTo(toLatest);
   };
   function syncIndex() {
     if (dragging || jump || !minutes.length) return;
@@ -472,7 +506,11 @@
       bookmark = {width:box.width,tail:atEnd() && !newer.cursor,row,offset:row?.getBoundingClientRect().top - box.top};
     });
   }
-  main.addEventListener('scroll',() => { jumpFailed = false; scheduleSync(); },{passive:true});
+  main.addEventListener('scroll',() => {
+    if (slide && main.scrollTop !== slideTop) stopSlide();
+    jumpFailed = false;
+    scheduleSync();
+  },{passive:true});
   // Map pointer coordinates to the drawing itself (not the browser's native
   // range thumb margins). Scrubbing never loads pages until release.
   function previewTime(event) {
@@ -483,6 +521,7 @@
   seek.onpointerdown = event => {
     if (dial.disabled || !event.isPrimary || event.button !== 0) return;
     event.preventDefault();
+    stopSlide();
     seek.classList.add('scrubbing');
     seek.setPointerCapture(event.pointerId);
     dragging = event.pointerId;
@@ -526,6 +565,7 @@
     loadIfNearEdge();
   }
   function seekTime(offset) {
+    stopSlide();
     jump = jumpFailed = null;
     // Keep the pointer free over blank stretches. Snap only on release.
     const {counts,start,size} = timeline;
@@ -537,7 +577,7 @@
     }
     const minute = start/60000 + offset;
     const part = minutes.find(m => m.key === minute);
-    if (part && !(part === minutes.at(-1) && older.cursor)) return locate(part);
+    if (part && !(part === minutes.at(-1) && older.cursor)) return slideTo(() => locate(part));
     indicate(offset);
     jumpTo(minute);
   }
@@ -831,6 +871,7 @@
     }
   }
   function resetWindow(before,after) {
+    stopSlide();
     clearTimeout(older?.timer);
     clearTimeout(newer?.timer);
     older = before ?? arm(filter);
@@ -920,6 +961,7 @@
       const [left,right] = await Promise.all([readPage(before),readPage(after)]);
       if (jump !== before) return;
       if (!left.items.length && !right.items.length) return select(selected);
+      const from = activePart?.key ?? minute;
       resetWindow(before,after);
       accept(newer,right);
       accept(older,left);
@@ -928,6 +970,7 @@
       const closest = minutes.reduce((a,b) => Math.abs(a.key-minute) <= Math.abs(b.key-minute) ? a : b);
       if (!newer.cursor) alignTail();
       locate(closest);
+      slideIn(Math.sign(closest.key - from) * main.clientHeight);
     } catch {
       if (jump !== before) return;
       jump = null;
@@ -936,7 +979,7 @@
       loadIfNearEdge();
     }
   }
-  async function load(side) {
+  async function load(side,returning = false) {
     if (side.loading) return;
     side.ready = false;
     side.loading = true;
@@ -964,6 +1007,7 @@
         });
       }
       syncIndex();
+      if (returning && minutes.length) slideIn(main.clientHeight);
       if (!watch) watch = setInterval(checkLatest,60000);
     } catch (error) {
       if (!current()) return;

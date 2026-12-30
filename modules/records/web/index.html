@@ -44,17 +44,19 @@
       <div class="now"><span id="position"></span><span id="total"></span></div>
     </div>
   </div>
-  <main aria-label="记录列表" tabindex="0">
-    <div id="history">
-      <p id="status" role="status"></p>
-      <button id="retry" hidden>重试</button>
-    </div>
-    <div id="feed"></div>
-    <div id="future" hidden>
-      <p id="later" role="status"></p>
-      <button id="retry-newer" hidden>重试</button>
-    </div>
-  </main>
+  <div class="reading-window">
+    <main aria-label="记录列表" tabindex="0">
+      <div id="history">
+        <p id="status" role="status"></p>
+        <button id="retry" hidden>重试</button>
+      </div>
+      <div id="feed"></div>
+      <div id="future" hidden>
+        <p id="later" role="status"></p>
+        <button id="retry-newer" hidden>重试</button>
+      </div>
+    </main>
+  </div>
   <footer>
     <span id="notice" role="status"></span>
     <button id="return" hidden>

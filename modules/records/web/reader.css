@@ -120,7 +120,8 @@ nav button:focus-visible::after, nav .pick:focus-within::after { display: none; 
 #seek:active #needle { stroke-width: 4px; }
 
 /* Time and tally stay together as the minute scrolls past. */
-main { grid-row: 3; scroll-padding-top: 2.4rem; overflow-y: auto; overscroll-behavior-y: contain; overflow-anchor: none; scrollbar-width: thin; scrollbar-color: var(--hair) transparent; }
+.reading-window { grid-row: 3; min-height: 0; overflow: clip; }
+main { height: 100%; margin-inline: auto; scroll-padding-top: 2.4rem; overflow-y: auto; overscroll-behavior-y: contain; overflow-anchor: none; scrollbar-width: thin; scrollbar-color: var(--hair) transparent; }
 section { --line: max(1.5rem, 1lh); }
 h2 { color: var(--green); font-size: .94rem; font-weight: 500; padding-block: 2rem .5rem; }
 section:first-child h2 { position: absolute; overflow: hidden; clip-path: inset(50%); width: 1px; height: 1px; padding: 0; }

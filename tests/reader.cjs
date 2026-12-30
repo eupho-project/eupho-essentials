@@ -498,6 +498,63 @@ async function checkReflow(page) {
   console.log('OK: five-line disclosure, dense minute scale, desktop sidebar reflow and tail anchoring');
 }
 
+// Pause the real animation at its first frame so assertions don't race the clock.
+async function trackSlides(page) {
+  await page.locator('main').evaluate(main => {
+    const animate = main.animate.bind(main);
+    window.slides = [];
+    main.animate = (...args) => {
+      const animation = animate(...args);
+      animation.pause();
+      window.slides.push(animation);
+      return animation;
+    };
+  });
+  return () => page.evaluate(() => window.slides.map(animation => {
+    const [start] = animation.effect.getKeyframes();
+    return Math.sign(new DOMMatrix(start.transform).m42);
+  }));
+}
+
+async function checkJumpMotion(page) {
+  await page.setViewportSize({width:390,height:760});
+  await page.goto(preview);
+  await page.waitForFunction(() => document.getElementById('position').textContent === '14:32');
+  const slides = await trackSlides(page);
+  const main = page.locator('main');
+  const dial = page.locator('#dial');
+  const top = () => main.evaluate(m => m.scrollTop);
+  const end = await top();
+  const header = await page.locator('.almanac').boundingBox();
+  await dial.press('Home');
+  assert.deepEqual(await slides(),[-1]);
+  const early = await top();
+  assert.ok(early < end);
+  assert.deepEqual(await page.locator('.almanac').boundingBox(),header);
+  assert.equal(await main.evaluate(m => m.parentElement.getBoundingClientRect().top > m.getBoundingClientRect().top),true);
+  await dial.press('ArrowRight');
+  assert.deepEqual(await slides(),[-1,1]);
+  assert.equal(await main.evaluate(m => m.getAnimations().length),1);
+  await main.dispatchEvent('wheel',{deltaY:10});
+  assert.equal(await main.evaluate(m => m.getAnimations().length),0);
+  await dial.press('Home');
+  await page.click('#return');
+  assert.deepEqual(await slides(),[-1,1,-1,1]);
+  assert.equal(await top(),end);
+  await main.evaluate(m => m.getAnimations()[0].finish());
+  assert.equal(await top(),end);
+  await dial.press('Home');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.waitForFunction(() => !document.querySelector('main').getAnimations().length);
+  await page.click('#return');
+  assert.equal(await top(),end);
+  await dial.press('Home');
+  assert.equal(await top(),early);
+  assert.deepEqual(await slides(),[-1,1,-1,1,-1]);
+  await page.close();
+  console.log('OK: local jumps, latest, direction, interruption, stable scroll offset and reduced motion');
+}
+
 async function checkDayNavigation(page) {
   await page.setViewportSize({width:1188,height:788});
   await page.addInitScript(() => {
@@ -546,6 +603,7 @@ async function checkDayNavigation(page) {
   await page.goto(web);
   await settle();
   assert.equal(await position(),'21:59');
+  const slides = await trackSlides(page);
   assert.equal(await page.innerText('#total'),'当日 960 条');
   const marks = await page.getAttribute('#marks','d');
   assert.equal(marks.split('M').length-1,64);
@@ -559,6 +617,7 @@ async function checkDayNavigation(page) {
   assert.equal(await page.locator('article p').last().innerText(),'行 959');
   await page.mouse.up();
   await settle();
+  assert.deepEqual(await slides(),[-1]);
   const [,stats,before,after] = await calls();
   assert.equal(stats.method,'histogram');
   assert.equal((await calls()).length,4);
@@ -590,6 +649,7 @@ async function checkDayNavigation(page) {
   await settle();
   assert.equal(await position(),'21:59');
   assert.equal(await page.locator('article p').last().innerText(),'行 959');
+  assert.deepEqual(await slides(),[-1,1]);
   await page.locator('#dial').press('Home');
   await settle();
   assert.equal(await position(),'06:00');
@@ -603,6 +663,7 @@ async function checkDayNavigation(page) {
   await page.evaluate(() => window.finishJump());
   await settle();
   assert.match(await position(),/^(11:59|12:0[01])$/);
+  assert.deepEqual(await slides(),[-1,1,-1,-1]);
   assert.equal((await calls()).at(-1).start,stats.start);
   assert.equal((await calls()).at(-1).end,stats.end);
   await page.evaluate(() => {window.failStats = true;});
@@ -830,6 +891,7 @@ async function run(browser) {
   }
   await checkMath(await open());
   await checkMessages(await open());
+  await checkJumpMotion(await open());
   await checkDayNavigation(await open());
   await checkTouchNavigation(await open('America/New_York',true));
   await checkScrolling(await open());
