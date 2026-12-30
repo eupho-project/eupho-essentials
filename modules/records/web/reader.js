@@ -694,7 +694,7 @@
       shore.height = h*ratio;
       const css = getComputedStyle(shore);
       const small = !!css.getPropertyValue('--compact');
-      const k = small ? Math.min(h/358,w/800) : Math.min(w/500,h/555);
+      const k = Math.min(h/358,w/800);
       const width = w/k;
       const horizon = h*(small ? .44 : .57);
       ctx.setTransform(small ? -k*ratio : k*ratio,0,0,k*ratio,small ? shore.width : 0,horizon*ratio);

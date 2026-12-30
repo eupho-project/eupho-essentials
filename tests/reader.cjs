@@ -431,7 +431,7 @@ async function checkReflow(page) {
   await page.addInitScript(() => {
     const items = Array.from({length:80}, (_,i) => ({
       id:String(i), type:'window_test', started_at:new Date(Date.UTC(2026,0,1,4,-i)).toISOString(), ended_at:null,
-      content:i === 0 ? '段落\n'.repeat(5)+'结尾' : i === 1 ? '一\n二\n三\n四\n五' : '雨'.repeat(170)
+      content:i === 0 ? '段落\n'.repeat(5)+'结尾' : i === 1 ? '一\n二\n三\n四\n五' : '雨'.repeat(215)
     }));
     window.eupho = Object.assign(new EventTarget(), {ready() {},call(method) {
       if (method !== 'histogram') return {items,next_cursor:null};
@@ -444,7 +444,8 @@ async function checkReflow(page) {
     await page.setViewportSize({width,height:788});
     await settle();
   };
-  await resize(1188);
+  // At 14px, 700px fits the desktop header but is below the reading width cap.
+  await resize(700);
   await page.goto(web);
   await page.evaluate(() => document.documentElement.style.setProperty('--eupho-font-size-body','14px'));
   await settle();
@@ -469,7 +470,11 @@ async function checkReflow(page) {
   const width = async () => (await body.first().boundingBox()).width;
   const before = await width();
   await resize(1326);
-  assert.ok(await width() > before + 40);
+  const capped = await width();
+  assert.ok(capped > before + 40);
+  assert.ok(await tail());
+  await resize(1024);
+  assert.equal(await width(),capped);
   assert.ok(await tail());
   assert.equal(await clipped(0),false);
   const activeTime = () => page.locator('h3[aria-current=time]').evaluate(el => el.firstChild.data);
@@ -479,7 +484,7 @@ async function checkReflow(page) {
   await settle();
   const y = async () => (await anchor.boundingBox()).y;
   const original = await y();
-  for (const w of [1188,1326,1188]) {
+  for (const w of [700,1326,700]) {
     await resize(w);
     assert.ok(Math.abs(await y()-original)<2, `row moved after resize to ${w}`);
     assert.equal(await activeTime(),'11:24');
@@ -849,7 +854,7 @@ async function run(browser) {
       const rect = sel => document.querySelector(sel).getBoundingClientRect();
       return {
         type:rect('article button'), text:rect('article p'), stamp:rect('h3'), second:rect('.second'),
-        landscape:rect('#shore'), feed:rect('main'),
+        landscape:rect('#shore'), calendar:rect('#calendar'), dial:rect('#seek'), feed:rect('main'),
         row:rect('[data-kind=location]'), long:rect('section:last-child [data-kind=note] p').height,
         line:parseFloat(getComputedStyle(document.querySelector('section:last-child [data-kind=note] p')).lineHeight),
       };
@@ -857,14 +862,18 @@ async function run(browser) {
     assert.ok(layout.long > layout.line * 2 && layout.long <= layout.line * 5 + 1);
     assert.ok(layout.type.right <= layout.text.left);
     assert.ok(layout.row.height <= 50, `row too tall: ${layout.row.height}`);
+    assert.ok(layout.landscape.bottom <= layout.feed.top);
     if (width > 720) {
-      assert.ok(layout.landscape.right <= layout.feed.left);
+      assert.ok(layout.calendar.right < layout.landscape.left && layout.landscape.right < layout.dial.left);
+      assert.ok(layout.landscape.width > 0 && layout.landscape.height > 0 && layout.landscape.height < height * .16);
+      assert.ok(Math.abs(layout.feed.left + layout.feed.right - width) < 1);
+      assert.ok(layout.text.width > 700 && layout.text.width < 800);
       assert.ok(layout.stamp.left <= layout.second.left && layout.second.right <= layout.type.left);
       assert.ok(Math.abs(layout.second.top - layout.type.top) < 1);
       assert.equal(await page.innerText('.second'),':00');
       assert.ok(layout.stamp.bottom <= layout.type.top);
     } else {
-      assert.ok(layout.landscape.bottom <= layout.feed.top);
+      assert.ok(layout.calendar.bottom <= layout.dial.top);
       assert.ok(layout.stamp.bottom <= layout.type.top);
       if (width >= 352) {
         assert.ok(layout.second.width > 0 && layout.second.right <= layout.type.left);
