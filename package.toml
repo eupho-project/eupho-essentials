@@ -25,5 +25,5 @@ startup_timeout_ms = 300000
 
 [[modules.requires]]
 service = "eupho.context"
-version = "3.2"
+version = "3.3"
 optional = false

@@ -26,16 +26,24 @@
   });
   window.eupho = Object.assign(new EventTarget(), {
     ready() {},
-    async call(method, {start,end,cursor,types}) {
+    async call(method, {start,end,cursor,types,pivot,side}) {
       if (method === 'record_types') {
         const names = [...new Set(items.map(r => r.type))].sort();
         return {items:names, next_cursor:null};
       }
-      if (method !== 'browse') throw new Error('Unsupported preview method');
       const range = items.filter(r => !start || (r.started_at >= start && r.started_at < end));
-      const rows = range.filter(r => types ? types.includes(r.type) : r.type !== 'base');
+      let rows = range.filter(r => types ? types.includes(r.type) : r.type !== 'base');
+      if (method === 'histogram') {
+        const first = Date.parse(start);
+        const counts = Array(Math.ceil((Date.parse(end)-first)/60000)).fill(0);
+        for (const item of rows) counts[Math.floor((Date.parse(item.started_at)-first)/60000)]++;
+        return {counts,total:rows.length};
+      }
+      if (method !== 'browse') throw new Error('Unsupported preview method');
+      if (side === 'before') rows = rows.filter(r => r.started_at < pivot);
+      if (side === 'after') rows = rows.filter(r => r.started_at >= pivot).reverse();
       const from = Number(cursor ?? 0), to = from + 100;
-      const skipped = !types && !rows.length ? range.length : 0;
+      const skipped = !pivot && !types && !rows.length ? range.length : 0;
       return {items:rows.slice(from,to), skipped, next_cursor:to < rows.length ? String(to) : null};
     }
   });

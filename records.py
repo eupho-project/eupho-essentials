@@ -1,6 +1,6 @@
 """Read-only Eupho Records business method. No HTTP, credentials or storage.
 
-The trusted runtime must bind a fresh eupho.context 3.2 transport per invocation.
+The trusted runtime must bind a fresh eupho.context 3.3 transport per invocation.
 It selects the Core binding, enforces the parent deadline and maps RPC rejections.
 """
 
@@ -45,10 +45,17 @@ async def record_types(arguments, *, parent_id, user_context, call_core):
     return {'items': names, 'next_cursor': cursor}
 
 
+def _utc(value, error='invalid-input'):
+    if isinstance(value, str) and value.endswith('Z') and 'T' in value:
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            pass
+    raise Rejected(error)
+
+
 def _filter(arguments):
-    if not isinstance(arguments, dict) or arguments.keys() - {'start', 'end', 'cursor', 'types'}:
-        raise Rejected('invalid-input')
-    query = {'time_match': 'starts_in', 'order': 'desc', 'limit': PAGE_SIZE}
+    query = {'time_match': 'starts_in'}
     if 'types' in arguments:
         kinds = arguments['types']
         if not isinstance(kinds, list) or not kinds or not all(map(_valid_type, kinds)):
@@ -57,21 +64,61 @@ def _filter(arguments):
     else:
         query['exclude_type'] = ['base']
     if 'start' in arguments or 'end' in arguments:
-        try:
-            bounds = [arguments[name] for name in ('start', 'end')]
-            if not all(isinstance(s, str) and s.endswith('Z') and 'T' in s for s in bounds):
-                raise ValueError
-            start, end = map(datetime.fromisoformat, bounds)
-        except (KeyError, ValueError):
-            raise Rejected('invalid-input') from None
+        start, end = _utc(arguments.get('start')), _utc(arguments.get('end'))
         if not timedelta(0) < end - start <= timedelta(hours=26):
             raise Rejected('invalid-input')
-        query.update(start=bounds[0], end=bounds[1])
+        query.update(start=arguments['start'], end=arguments['end'])
+    return query
+
+
+async def histogram(arguments, *, parent_id, user_context, call_core):
+    """Return complete minute counts, never a partial projection of loaded pages."""
+    _check_context(parent_id, user_context)
+    if (not isinstance(arguments, dict) or not {'start', 'end'} <= arguments.keys()
+            or arguments.keys() - {'start', 'end', 'types'}):
+        raise Rejected('invalid-input')
+    query = dict(_filter(arguments), interval_seconds=60)
+    start, end = _utc(query['start']), _utc(query['end'])
+    size, remainder = divmod(end - start, timedelta(minutes=1))
+    result = await call_core(
+        method='record_histogram', parent_id=parent_id,
+        arguments={'user_context': user_context, 'filter': query},
+    )
+    if (not isinstance(result, dict) or result.get('interval_seconds') != 60
+            or _utc(result.get('start'), 'invalid-page') != start
+            or _utc(result.get('end'), 'invalid-page') != end):
+        raise Rejected('invalid-page')
+    counts, total = result.get('counts'), result.get('total')
+    if (not isinstance(counts, list) or len(counts) != size + bool(remainder)
+            or not all(type(n) is int and n >= 0 for n in counts)
+            or type(total) is not int or sum(counts) != total):
+        raise Rejected('invalid-page')
+    return {'total': total, 'counts': counts}
+
+
+def _page_filter(arguments):
+    if not isinstance(arguments, dict) or arguments.keys() - {'start', 'end', 'cursor', 'types', 'pivot', 'side'}:
+        raise Rejected('invalid-input')
+    query = dict(_filter(arguments), order='desc', limit=PAGE_SIZE)
     if 'cursor' in arguments:
         cursor = arguments['cursor']
         if not isinstance(cursor, str) or not 0 < len(cursor) <= 256:
             raise Rejected('invalid-input')
         query['cursor'] = cursor
+    if 'pivot' in arguments or 'side' in arguments:
+        pivot = _utc(arguments.get('pivot'))
+        if 'start' in query and not _utc(query['start']) <= pivot < _utc(query['end']):
+            raise Rejected('invalid-input')
+        # Disjoint ranges, even with many records at the same instant. Each
+        # cursor is reused only with its original order and half-open bounds.
+        if arguments.get('side') == 'before':
+            if 'start' in query and pivot == _utc(query['start']):
+                return None
+            query['end'] = arguments['pivot']
+        elif arguments.get('side') == 'after':
+            query.update(start=arguments['pivot'], order='asc')
+        else:
+            raise Rejected('invalid-input')
     return query
 
 
@@ -95,12 +142,14 @@ async def browse(arguments, *, parent_id, user_context, call_core):
     `parent_id` and `user_context` are from the active, authorized Core invocation.
     """
     _check_context(parent_id, user_context)
-    query = _filter(arguments)
+    query = _page_filter(arguments)
+    if query is None:
+        return {'items': [], 'next_cursor': None, 'skipped': 0}
     rows, cursor = await _page(query, parent_id, user_context, call_core)
     result = {'items': rows, 'next_cursor': cursor, 'skipped': 0}
     # Preserve the upload-only empty state without scanning a user's entire history.
     # The count probe is independent of the reading cursor and never returns text.
-    if not rows and 'cursor' not in query and 'exclude_type' in query:
+    if not rows and 'pivot' not in arguments and 'cursor' not in query and 'exclude_type' in query:
         uploads = dict(query, type=['base'])
         del uploads['exclude_type']
         base_rows, more = await _page(uploads, parent_id, user_context, call_core)

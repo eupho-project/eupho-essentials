@@ -14,11 +14,18 @@
   const dateLabel = d => (d.getFullYear() === new Date().getFullYear() ? '' : `${d.getFullYear()}年`) + `${d.getMonth()+1}月${d.getDate()}日`;
   const bridge = window.eupho;
   const main = document.querySelector('main');
-  let selected = '', generation = 0, cursor = null;
-  let day, filter = {}, hidden = 0;
-  const seen = new Set(), cursors = new Set();
+  let selected = '', generation = 0, filter = {}, hidden = 0;
+  const seen = new Set();
   let selectedTypes = [];
 
+  // Local midnights, not 24 elapsed hours: a repeated minute has two slots.
+  function bounds(date) {
+    const start = new Date(date+'T00:00:00');
+    const end = new Date(date+'T12:00:00');
+    end.setDate(end.getDate()+1);
+    end.setHours(0,0,0,0);
+    return {start:start.toISOString(),end:end.toISOString()};
+  }
   $('all').onclick = () => select('');
   $('today').onclick = () => select(key(new Date()));
   $('date').onchange = e => select(e.target.value);
@@ -32,18 +39,11 @@
     $('date').value = date;
     $('picked').textContent = date && !today ? dateLabel(new Date(date+'T12:00:00')) : '选日期';
     filter = selectedTypes.length ? {types: selectedTypes} : {};
-    if (date) {
-      // 以设备自然日划分；次日零点不一定在 24 小时后。
-      const start = new Date(date+'T00:00:00');
-      const end = new Date(date+'T12:00:00');
-      end.setDate(end.getDate()+1);
-      end.setHours(0,0,0,0);
-      filter.start = start.toISOString();
-      filter.end = end.toISOString();
-    }
+    if (date) Object.assign(filter,bounds(date));
     clear();
     main.scrollTop = 0;
-    load();
+    load(older);
+    distribution(date || key(new Date()));
   }
 
   const panel = $('category-panel');
@@ -199,148 +199,188 @@
     return mark;
   }
   const fullTime = d => `${clock(d)}:${pad(d.getSeconds())}`;
-  // Core pages and both minute indexes run newest first. Prepend in that order
-  // so DOM, keyboard traversal and screen readers all run oldest first.
-  // A repeated local minute after a DST change has a different epoch key.
+  // The minute index is newest first, but DOM and keyboard order are oldest
+  // first. The two sides meet at a whole minute, never inside a run/bundle.
   const minutes = [];
-  const dial = $('dial');
-  let displayed, activePart, activeLength, frame, dragging;
-  function prependRecord(item, start, today) {
+  const dial = $('dial'), seek = $('seek');
+  let displayed, activePart, frame, dragging, timeline;
+  function insertRecord(item, forward) {
+    const start = new Date(item.started_at);
+    const minute = Math.floor(+start/60000);
+    let part = forward ? minutes[0] : minutes.at(-1);
+    let day = part?.day;
     if (day?.date !== key(start)) {
       const section = node('section');
       const title = `${start.getFullYear()}年${start.getMonth()+1}月${start.getDate()}日 星期${weekday[start.getDay()]}`;
-      const heading = node('h2',title);
-      section.append(heading);
-      $('feed').prepend(section);
-      day = {date:key(start),start,section,minutes:[],count:0,today:key(start) === today};
+      section.append(node('h2',title));
+      if (forward) $('feed').append(section);
+      else $('feed').prepend(section);
+      day = {date:key(start),section};
     }
-    const minute = Math.floor(start.getTime()/60000);
-    if (minutes.at(-1)?.key !== minute) {
+    if (part?.key !== minute) {
       const block = node('div',undefined,'passage');
       const lines = node('div',undefined,'lines');
       const heading = node('h3',clock(start));
       const tally = node('small');
       heading.append(tally);
       block.append(heading,lines);
-      day.section.firstElementChild.after(block);
-      const part = {day,block,lines,tally,count:0,key:minute,label:clock(start),index:day.minutes.length};
-      day.minutes.push(part);
-      minutes.push(part);
+      part = {day,block,lines,tally,count:0,key:minute};
+      if (forward) {
+        day.section.append(block);
+        minutes.unshift(part);
+      } else {
+        day.section.firstElementChild.after(block);
+        minutes.push(part);
+      }
     }
-    day.count++;
-    const part = minutes.at(-1);
-    part.count++;
-    part.tally.textContent = `${part.count} 条`;
-    const last = day.last;
-    // Exact simultaneous neighbours only; each original remains accessible.
+    part.tally.textContent = `${++part.count} 条`;
+    const {last,lines,previous} = part;
+    const insert = forward ? 'append' : 'prepend';
+    const edge = forward ? 'lastElementChild' : 'firstElementChild';
     if (last?.type === item.type && last.started_at === item.started_at && last.ended_at === item.ended_at) {
-      if (!day.bundle) {
-        day.bundle = bundle(last);
-        const old = part.previous;
-        day.bundle.root.open = old.classList.contains('open');
-        lineObserver.unobserve(old.querySelector('p'));
-        old.remove();
-        const run = part.lines.firstElementChild;
+      if (!part.bundle) {
+        part.bundle = bundle(last,forward);
+        part.bundle.root.open = previous.classList.contains('open');
+        lineObserver.unobserve(previous.querySelector('p'));
+        previous.remove();
+        const run = lines[edge];
         if (!run.childElementCount) run.remove();
         else run.firstElementChild.classList.remove('reply');
-        if (!part.lines.firstElementChild?.matches('.bundles')) part.lines.prepend(node('div',undefined,'bundles'));
-        part.lines.firstElementChild.prepend(day.bundle.root);
+        if (!lines[edge]?.matches('.bundles')) lines[insert](node('div',undefined,'bundles'));
+        lines[edge][insert](part.bundle.root);
         part.previous = null;
       }
-      day.bundle.prepend(item);
+      part.bundle.add(item);
     } else {
-      day.bundle = null;
+      part.bundle = null;
       const row = article(item,start);
-      const gap = last ? Date.parse(last.started_at) - Date.parse(item.ended_at || item.started_at) : Infinity;
-      if (last?.type === item.type && part.previous && gap <= 4500 && part.previous.parentNode.childElementCount < 4) {
-        part.previous.classList.add('reply');
+      const [earlier,later] = forward ? [last,item] : [item,last];
+      if (previous && last.type === item.type && previous.parentNode.childElementCount < 4 &&
+          Date.parse(later.started_at) - Date.parse(earlier.ended_at || earlier.started_at) <= 4500) {
+        (forward ? row : previous).classList.add('reply');
       } else {
-        const run = node('div',undefined,'run');
-        run.classList.add(tone(typeSeed(item.type)));
-        part.lines.prepend(run);
+        lines[insert](node('div',undefined,`run ${tone(typeSeed(item.type))}`));
       }
-      part.lines.firstElementChild.prepend(row);
+      lines[edge][insert](row);
       part.previous = row;
     }
-    day.last = item;
+    part.last = item;
   }
 
-  function resetIndex() {
+  function resetIndex(keepScale) {
     cancelAnimationFrame(frame);
-    frame = displayed = activePart = dragging = bookmark = null;
+    frame = activePart = dragging = bookmark = null;
     minutes.length = 0;
-    $('calendar').hidden = $('seek').hidden = true;
+    if (keepScale) return;
+    displayed = null;
+    $('calendar').hidden = seek.hidden = true;
+    seek.classList.remove('scrubbing','unavailable');
     $('number').removeAttribute('datetime');
-    for (const id of ['number','month','weekday','position','earliest','midpoint','latest','total']) $(id).textContent = '';
+    for (const id of ['number','month','weekday','position','total']) $(id).textContent = '';
     dial.removeAttribute('aria-valuetext');
+    dial.disabled = true;
     dial.max = dial.value = 0;
+    $('hours').removeAttribute('d');
     $('marks').removeAttribute('d');
     $('needle').removeAttribute('d');
     $('grip').removeAttribute('transform');
     paint();
   }
-  const xAt = (n,i) => n === 1 ? 300 : 585 - 570*i/(n-1);
-  function showMinute(part) {
-    const group = part.day;
-    const {start,minutes: parts,count} = group;
-    const n = parts.length;
-    if (displayed !== group) {
-      displayed = group;
-      $('calendar').hidden = false;
-      $('number').dateTime = group.date;
-      $('number').textContent = pad(start.getDate());
-      $('month').textContent = `${start.getFullYear()} 年 ${start.getMonth()+1} 月`;
-      $('weekday').textContent = `${group.today ? '今天 · ' : ''}星期${weekday[start.getDay()]}`;
-      paint();
+  // A histogram is independent of the reading window and both its cursors.
+  // Only the current scope/date can paint; missing counts never mean zero.
+  async function distribution(date) {
+    const range = bounds(date);
+    const start = Date.parse(range.start);
+    const size = Math.ceil((Date.parse(range.end)-start)/60000);
+    const data = timeline = {date,start,size};
+    if (displayed === date) drawScale();
+    try {
+      const result = await call('histogram',{...filter,...range});
+      if (timeline !== data) return;
+      const counts = result?.counts;
+      if (!Array.isArray(counts) || counts.length !== size ||
+          !counts.every(n => Number.isSafeInteger(n) && n >= 0) ||
+          counts.reduce((a,b)=>a+b,0) !== result.total) throw new Error('invalid histogram');
+      data.counts = counts;
+      data.total = result.total;
+    } catch (error) {
+      if (timeline !== data) return;
+      if (denied(error)) return denyAccess();
+      data.failed = true;
     }
-    if (group.drawn !== count || activePart?.day !== group) {
-      group.drawn = count;
-      $('seek').hidden = n === 1;
-      $('earliest').textContent = parts[n-1].label;
-      $('latest').textContent = parts[0].label;
-      $('total').textContent = `已载入 ${count} 条`;
-      dial.max = n-1;
-      dial.disabled = n === 1;
-      // Use an actual stop, not the midpoint of elapsed time across gaps.
-      const mid = Math.floor((n-1)/2);
-      $('midpoint').textContent = n >= 7 ? parts[mid].label : '';
-      $('midpoint').style.left = `${xAt(n,mid)/6}%`;
-      // Keep all stops on the dial. For dense days draw the peak in each
-      // bucket, scaled to this day so busy minutes don't all hit a ceiling.
-      const bars = Array(Math.min(n,61)).fill(0);
-      parts.forEach(({count},i) => {
-        const bin = Math.round(i*(bars.length-1)/Math.max(1,n-1));
-        bars[bin] = Math.max(bars[bin],count);
-      });
-      const peak = Math.max(...bars);
-      const ticks = [];
-      const divisions = n <= 10 ? 5 : n <= 25 ? 2 : 1;
-      bars.forEach((value,i) => {
-        const height = 5 + 31*Math.sqrt(value/peak);
-        ticks.push(`M${xAt(bars.length,i)} ${24-height/2}v${height}`);
-        if (i === 0) return;
-        for (let j=1; j<divisions; j++) ticks.push(`M${xAt(n,i-j/divisions)} 21v6`);
-      });
-      $('marks').setAttribute('d',ticks.join(''));
+    if (displayed === date) drawScale();
+    else if (!displayed && (selected || data.total)) showDay(date);
+  }
+  const xAt = offset => 15 + 570*offset/timeline.size;
+  function drawScale() {
+    const {start,size,counts,total,failed} = timeline;
+    dial.max = size-1;
+    seek.classList.toggle('unavailable',!!failed);
+    for (const id of ['morning','midpoint','evening']) {
+      const instant = +new Date(`${timeline.date}T${$(id).textContent}:00:00`);
+      $(id).style.left = `${xAt((instant-start)/60000)/6}%`;
     }
-    if (activePart === part && activeLength === n) return;
-    activePart?.block.firstElementChild.removeAttribute('aria-current');
-    activePart = part;
-    part.block.firstElementChild.setAttribute('aria-current','time');
-    activeLength = n;
-    dial.value = n-1-part.index;
-    dial.setAttribute('aria-valuetext',part.label);
-    $('position').textContent = part.label;
-    const x = xAt(n,part.index);
+    const hours = ['M15 24H585'];
+    for (let i=0; i<=size; i+=60) {
+      const h = new Date(start+i*60000).getHours()%6 ? 3 : 7;
+      hours.push(`M${xAt(i)} ${24-h}v${2*h}`);
+    }
+    $('hours').setAttribute('d',hours.join(''));
+    $('total').textContent = counts ? `当日 ${total} 条` : failed ? '分布暂不可用' : '读取分布…';
+    $('marks').removeAttribute('d');
+    if (!counts) return;
+    // Combine neighbouring minutes for legibility; keep empty intervals blank.
+    const step = 15;
+    const bars = [];
+    for (let i=0; i<size; i+=step) bars.push(counts.slice(i,i+step).reduce((a,b)=>a+b,0));
+    const peak = Math.max(...bars);
+    const ticks = [];
+    bars.forEach((value,i) => {
+      if (!value) return;
+      const height = 5 + 31*Math.sqrt(value/peak);
+      ticks.push(`M${xAt((i+.5)*step)} ${24-height/2}v${height}`);
+    });
+    $('marks').setAttribute('d',ticks.join(''));
+  }
+  function indicate(offset) {
+    const label = clock(new Date(timeline.start+offset*60000));
+    dial.value = offset;
+    dial.setAttribute('aria-valuetext',label);
+    $('position').textContent = label;
+    const x = xAt(offset);
     $('needle').setAttribute('d',`M${x} 1v46`);
     $('grip').setAttribute('transform',`translate(${x})`);
+  }
+  function showDay(date) {
+    displayed = date;
+    const start = new Date(date+'T12:00:00');
+    $('calendar').hidden = seek.hidden = false;
+    $('number').dateTime = date;
+    $('number').textContent = pad(start.getDate());
+    $('month').textContent = `${start.getFullYear()} 年 ${start.getMonth()+1} 月`;
+    $('weekday').textContent = `${date === key(new Date()) ? '今天 · ' : ''}星期${weekday[start.getDay()]}`;
+    if (timeline?.date !== date) distribution(date);
+    else drawScale();
+    paint();
+  }
+  function showMinute(part) {
+    if (displayed !== part.day.date) showDay(part.day.date);
+    const changed = activePart !== part;
+    if (changed) {
+      dial.disabled = false;
+      activePart?.block.firstElementChild.removeAttribute('aria-current');
+      activePart = part;
+      part.block.firstElementChild.setAttribute('aria-current','time');
+    }
+    const offset = part.key - timeline.start/60000;
+    if (!dragging && !jump && (changed || Number(dial.value) !== offset)) indicate(offset);
   }
   const atEnd = () => main.scrollHeight - main.scrollTop - main.clientHeight <= 2;
   let sought, hasUpdates = false;
   function showRail() {
-    const away = minutes.length > 0 && !atEnd();
+    const away = minutes.length > 0 && (!atEnd() || !!newer.cursor || (!!sought && sought !== minutes[0]));
     main.classList.toggle('in-history',away);
-    const notice = hasUpdates ? '有新记录' : !away && minutes.length ? '已到最新' : '';
+    const notice = jump ? '正在定位…' : jumpFailed ? '定位失败' : hasUpdates ? '有新记录' : !away && minutes.length ? '已到最新' : '';
     if ($('notice').textContent === notice && $('return').hidden === (!away && !hasUpdates)) return;
     $('return').hidden = !away && !hasUpdates;
     $('return').lastElementChild.textContent = hasUpdates ? '查看最新' : '回到最新';
@@ -380,21 +420,23 @@
   }
   $('return').onclick = () => {
     main.focus({preventScroll:true});
-    if (hasUpdates) select(selected);
+    jump = jumpFailed = null;
+    if (hasUpdates || newer.cursor) select(selected);
     else toLatest();
   };
   function syncIndex() {
-    if (dragging || !minutes.length) return;
-    showRail();
+    if (dragging || jump || !minutes.length) return;
     const top = main.getBoundingClientRect().top;
     // Near the end there may be too little content below a requested minute
     // to put it at the very top. Keep that dial stop until the reader moves.
     if (sought && atEnd() && sought.block.getBoundingClientRect().top >= top-1) {
       showMinute(sought);
+      showRail();
       return;
     }
     sought = null;
-    if (atEnd()) return showMinute(minutes[0]);
+    showRail();
+    if (atEnd() && !newer.cursor) return showMinute(minutes[0]);
     // Switch when the next heading occupies most of the sticky slot. Scroll
     // padding can otherwise leave a sliver of the previous minute selected.
     const handoff = top + minutes[0].block.firstElementChild.offsetHeight / 2;
@@ -413,7 +455,7 @@
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = null;
-      if (!minutes.length || dragging) return;
+      if (!minutes.length || dragging || jump) return;
       const box = main.getBoundingClientRect();
       if (!box.width || !box.height) return;
       if (bookmark && bookmark.width !== box.width) {
@@ -427,26 +469,78 @@
       syncIndex();
       const y = box.top + activePart.block.firstElementChild.offsetHeight + 6;
       const row = document.elementFromPoint(box.left + box.width/2,y)?.closest('article,summary,.passage');
-      bookmark = {width:box.width,tail:atEnd(),row,offset:row?.getBoundingClientRect().top - box.top};
+      bookmark = {width:box.width,tail:atEnd() && !newer.cursor,row,offset:row?.getBoundingClientRect().top - box.top};
     });
   }
-  main.addEventListener('scroll',scheduleSync,{passive:true});
-  dial.onpointerdown = event => {
-    dial.setPointerCapture(event.pointerId);
-    dragging = true;
+  main.addEventListener('scroll',() => { jumpFailed = false; scheduleSync(); },{passive:true});
+  // Map pointer coordinates to the drawing itself (not the browser's native
+  // range thumb margins). Scrubbing never loads pages until release.
+  function previewTime(event) {
+    const box = $('scale').getBoundingClientRect();
+    const fraction = ((event.clientX-box.left)/box.width-.025)/.95;
+    indicate(Math.max(0,Math.min(timeline.size-1,Math.round(fraction*timeline.size))));
+  }
+  seek.onpointerdown = event => {
+    if (dial.disabled || !event.isPrimary || event.button !== 0) return;
+    event.preventDefault();
+    seek.classList.add('scrubbing');
+    seek.setPointerCapture(event.pointerId);
+    dragging = event.pointerId;
+    jump = jumpFailed = null;
+    previewTime(event);
   };
-  dial.onpointercancel = dial.onlostpointercapture = () => {
-    dragging = false;
+  seek.onpointermove = event => {
+    if (dragging === event.pointerId) previewTime(event);
+  };
+  seek.onpointerup = event => {
+    if (dragging !== event.pointerId) return;
+    previewTime(event);
+    dragging = null;
+    seek.classList.remove('scrubbing');
+    seekTime(Number(dial.value));
+  };
+  seek.onpointercancel = seek.onlostpointercapture = event => {
+    if (dragging !== event.pointerId) return;
+    dragging = null;
+    seek.classList.remove('scrubbing');
     scheduleSync();
-    loadIfNearTop();
+    loadIfNearEdge();
   };
   dial.oninput = () => {
-    if (!displayed) return;
-    sought = displayed.minutes[Number(dial.max)-Number(dial.value)];
-    main.scrollTop += sought.block.getBoundingClientRect().top - main.getBoundingClientRect().top;
-    showMinute(sought);
-    showRail();
+    if (!dragging && !dial.disabled) seekTime(Number(dial.value));
   };
+  dial.onkeydown = event => {
+    const step = {ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1}[event.key];
+    if (!step || !timeline?.counts) return;
+    event.preventDefault();
+    for (let i=Number(dial.value)+step; i>=0 && i<timeline.size; i+=step) {
+      if (timeline.counts[i]) return seekTime(i);
+    }
+  };
+  function locate(part) {
+    sought = part;
+    main.scrollTop += part.block.getBoundingClientRect().top - main.getBoundingClientRect().top;
+    showMinute(part);
+    showRail();
+    scheduleSync();
+    loadIfNearEdge();
+  }
+  function seekTime(offset) {
+    jump = jumpFailed = null;
+    // Keep the pointer free over blank stretches. Snap only on release.
+    const {counts,start,size} = timeline;
+    if (counts && timeline.total) {
+      for (let d=0; d<size; d++) {
+        if (counts[offset+d]) { offset += d; break; }
+        if (counts[offset-d]) { offset -= d; break; }
+      }
+    }
+    const minute = start/60000 + offset;
+    const part = minutes.find(m => m.key === minute);
+    if (part && !(part === minutes.at(-1) && older.cursor)) return locate(part);
+    indicate(offset);
+    jumpTo(minute);
+  }
 
   function secondsLabel(start) {
     const label = node('span',`:${pad(start.getSeconds())}`,'second');
@@ -468,7 +562,7 @@
     return time;
   }
 
-  function bundle(first) {
+  function bundle(first,forward) {
     const root = node('details');
     const summary = node('summary');
     const names = node('span',undefined,'names');
@@ -480,27 +574,28 @@
     const start = new Date(first.started_at);
     const second = secondsLabel(start);
     summary.append(second);
-    function prepend(item) {
+    function add(item) {
       const row = node('article',undefined,'member');
       row.dataset.kind = item.type;
       const detail = node('div',undefined,'detail');
       detail.append(node('strong',item.type),interval(item,start));
       row.append(node('p',item.content),detail);
-      list.prepend(row);
+      if (forward) list.append(row);
+      else list.prepend(row);
       if (labels.size < 3) labels.add(item.content);
-      names.textContent = labels.size <= 2 ? [...labels].reverse().join('、') : first.type;
+      names.textContent = labels.size <= 2 ? (forward ? [...labels] : [...labels].reverse()).join('、') : first.type;
       count.textContent = `${list.childElementCount} 条`;
       summary.setAttribute('aria-label',`${first.type} ${names.textContent}，${count.textContent}`);
     }
-    prepend(first);
-    return {root,prepend};
+    add(first);
+    return {root,add};
   }
 
   // Snapshot at mutation time, not request time: the user can keep reading
   // while the page is in flight. Fall back to the stable tail if the anchor
   // itself becomes part of a cross-page disclosure.
   function preservePosition(change) {
-    if (!minutes.length || atEnd()) {
+    if (!minutes.length || (atEnd() && !newer.cursor)) {
       change();
       alignTail();
       main.scrollTop = main.scrollHeight;
@@ -549,7 +644,7 @@
     toggle.setAttribute('aria-label',`展开全文与详情，${kind} ${fullTime(start)}`);
     row.onclick = event => {
       if (!toggle.contains(event.target) && !window.getSelection()?.isCollapsed) return;
-      const tail = atEnd() && row === minutes[0]?.lines.lastElementChild?.lastElementChild;
+      const tail = !newer.cursor && atEnd() && row === minutes[0]?.lines.lastElementChild?.lastElementChild;
       const open = row.classList.toggle('open');
       detail.hidden = !open;
       toggle.setAttribute('aria-expanded',open);
@@ -584,7 +679,7 @@
       ctx.setTransform(small ? -k*ratio : k*ratio,0,0,k*ratio,small ? shore.width : 0,horizon*ratio);
       const paper = getComputedStyle(document.documentElement).backgroundColor;
       const palette = {paper,mist:css.outlineColor,pine:css.color,sun:css.borderTopColor};
-      drawLake(ctx,width,palette,Number((displayed?.date || '2000-01-01').replaceAll('-','')));
+      drawLake(ctx,width,palette,Number((displayed || '2000-01-01').replaceAll('-','')));
     });
   }
   function drawLake(ctx,width,{paper,mist,pine,sun},seed) {
@@ -675,132 +770,197 @@
   new ResizeObserver(paint).observe(shore);
   bridge?.addEventListener?.('themechange',paint);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change',paint);
-  // Only an accepted page with a fresh cursor arms upward pagination.
-  let canContinue = false, nextTimer, checking = false, loading = false, watch;
-  function loadIfNearTop() {
-    if (canContinue && !dragging && !document.hidden && main.clientHeight && main.scrollTop <= 200) load();
+  // Each arm owns its query, retry and cursor chain. A jump replaces both
+  // atomically; a late continuation from an old window cannot reach the DOM.
+  function arm(query) {
+    return {query,cursor:null,cursors:new Set(),ready:false,loading:false};
   }
-  main.addEventListener('scroll',loadIfNearTop,{passive:true});
-  document.addEventListener('visibilitychange',loadIfNearTop);
-  const layout = new ResizeObserver(() => { loadIfNearTop(); scheduleSync(); });
+  let older, newer, jump, jumpFailed, watch, checking = false;
+  const latestIds = new Set();
+  function loadIfNearEdge() {
+    if (dragging || jump || document.hidden || !main.clientHeight) return;
+    if (older?.ready && main.scrollTop <= 200) load(older);
+    if (newer?.ready && main.scrollHeight-main.clientHeight-main.scrollTop <= 200) load(newer);
+  }
+  main.addEventListener('scroll',loadIfNearEdge,{passive:true});
+  document.addEventListener('visibilitychange',loadIfNearEdge);
+  const layout = new ResizeObserver(() => { loadIfNearEdge(); scheduleSync(); });
   layout.observe(main);
   layout.observe($('feed'));
 
   // No push channel. Compare a fresh first page with this scope, never
   // splice it into a partially paged history or advance the reading cursor.
   async function checkLatest() {
-    if (document.hidden || panel.open || loading || checking || hasUpdates) return;
+    if (document.hidden || panel.open || jump || older.loading || newer.loading || checking || hasUpdates) return;
     const scope = filter;
     checking = true;
     try {
       const head = await call('browse',{...scope});
-      if (scope !== filter || !validPage(head,true)) return;
-      if (head.items.some(item => !seen.has(item.id))) {
+      if (scope !== filter || !validPage(head)) return;
+      if (head.items.some(item => !latestIds.has(item.id) && !seen.has(item.id))) {
         hasUpdates = true;
         clearInterval(watch);
         showRail();
       }
     } catch (error) {
-      if (scope === filter && denied(error)) {
-        invalidate();
-        $('status').textContent = '无法访问记录，请检查登录状态与读取权限';
-      }
+      if (scope === filter && denied(error)) denyAccess();
       // A transient probe failure leaves the current view and retry intact.
     } finally {
       if (scope === filter) checking = false;
     }
   }
-  function clear() {
-    canContinue = loading = checking = hasUpdates = false;
-    clearTimeout(nextTimer);
-    clearInterval(watch);
-    watch = sought = null;
-    generation++;
+  function resetWindow(before,after) {
+    clearTimeout(older?.timer);
+    clearTimeout(newer?.timer);
+    older = before ?? arm(filter);
+    newer = after ?? arm(null);
+    sought = jump = jumpFailed = null;
     lineObserver.disconnect();
-    resetIndex();
-    showRail();
+    resetIndex(!!before);
+    $('retry').hidden = $('future').hidden = $('retry-newer').hidden = true;
     $('feed').replaceChildren();
     $('feed').style.marginBottom = '';
     seen.clear();
-    cursors.clear();
-    cursor = null;
-    day = null;
     hidden = 0;
   }
-  function validPage(page,probe = false) {
+  function clear() {
+    checking = hasUpdates = false;
+    clearInterval(watch);
+    watch = timeline = null;
+    latestIds.clear();
+    generation++;
+    resetWindow();
+    showRail();
+  }
+  function denyAccess() {
+    invalidate();
+    $('status').textContent = '无法访问记录，请检查登录状态与读取权限';
+  }
+  function validPage(page,side) {
     const nonempty = s => typeof s === 'string' && s.length > 0;
     return Array.isArray(page?.items) && page.items.length <= 100 &&
       (page.skipped === undefined || (Number.isInteger(page.skipped) && page.skipped >= 0)) &&
       (page.at_least === undefined || typeof page.at_least === 'boolean') &&
-      (page.next_cursor === null || (nonempty(page.next_cursor) && (probe || !cursors.has(page.next_cursor)) &&
+      (page.next_cursor === null || (nonempty(page.next_cursor) && !side?.cursors.has(page.next_cursor) &&
         (page.items.length > 0 || page.skipped > 0))) &&
       page.items.every(r => nonempty(r?.id) && nonempty(r.content) && nonempty(r.type) &&
         (!selectedTypes.length || selectedTypes.includes(r.type)) &&
         nonempty(r.started_at) && Number.isFinite(Date.parse(r.started_at)) &&
         (r.ended_at === null || (nonempty(r.ended_at) && Number.isFinite(Date.parse(r.ended_at)))));
   }
-  async function load() {
-    canContinue = false;
-    loading = true;
-    const current = ++generation;
-    const status = $('status');
-    $('retry').hidden = true;
-    status.textContent = cursor ? '正在加载更早的记录…' : '正在读取…';
+  async function readPage(side) {
+    // A sibling can fail first in Promise.all. A denial on either arm still
+    // clears this scope, even if another arm has already reported a timeout.
+    const scope = filter;
+    let page;
+    try {
+      page = await call('browse',{...side.query,...(side.cursor && {cursor:side.cursor})});
+    } catch (error) {
+      if (scope === filter && denied(error)) denyAccess();
+      throw error;
+    }
+    if (!validPage(page,side)) throw new Error('invalid page');
+    return page;
+  }
+  function accept(side,page) {
+    const previous = seen.size;
+    for (const item of page.items) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      insertRecord(item,side === newer);
+    }
+    side.cursor = page.next_cursor;
+    if (side.cursor) {
+      side.cursors.add(side.cursor);
+      side.timer = setTimeout(() => {
+        side.ready = true;
+        loadIfNearEdge();
+      },seen.size === previous ? 500 : 0);
+    }
+    if (side === newer) {
+      $('future').hidden = !side.cursor;
+      $('later').textContent = side.cursor ? '向下查看更多记录' : '';
+      return;
+    }
+    hidden += page.skipped ?? 0;
+    $('status').textContent = side.cursor ? (seen.size ? '向上查看更早的记录' : '正在查找更早的记录…')
+      : seen.size ? '已读到最早一条'
+      : selectedTypes.length ? '没有符合所选类别的记录'
+      : hidden ? `${selected ? '这一天上传了' : '已上传'}${page.at_least ? '至少' : ''} ${hidden} 份数据，还没有处理结果`
+      : selected ? '这一天没有记录' : '还没有记录';
+  }
+  async function jumpTo(minute) {
+    const pivot = new Date(minute*60000).toISOString();
+    const before = arm({...filter,pivot,side:'before'});
+    const after = arm({...filter,pivot,side:'after'});
+    jump = before;
+    showRail();
+    try {
+      const [left,right] = await Promise.all([readPage(before),readPage(after)]);
+      if (jump !== before) return;
+      if (!left.items.length && !right.items.length) return select(selected);
+      resetWindow(before,after);
+      accept(newer,right);
+      accept(older,left);
+      $('refresh').disabled = false;
+      // If statistics were unavailable or changed, use the nearer neighbour.
+      const closest = minutes.reduce((a,b) => Math.abs(a.key-minute) <= Math.abs(b.key-minute) ? a : b);
+      if (!newer.cursor) alignTail();
+      locate(closest);
+    } catch {
+      if (jump !== before) return;
+      jump = null;
+      jumpFailed = true;
+      syncIndex();
+      loadIfNearEdge();
+    }
+  }
+  async function load(side) {
+    if (side.loading) return;
+    side.ready = false;
+    side.loading = true;
+    const forward = side === newer;
+    const status = $(forward ? 'later' : 'status');
+    const retry = $(forward ? 'retry-newer' : 'retry');
+    retry.hidden = true;
+    status.textContent = forward ? '正在加载后续记录…' : side.cursor ? '正在加载更早的记录…' : '正在读取…';
     $('refresh').disabled = true;
     $('refresh').hidden = false;
+    const current = () => side === older || side === newer;
     try {
-      const page = await call('browse', {...filter, ...(cursor && {cursor})});
-      if (current !== generation) return;
-      if (!validPage(page)) throw new Error('invalid page');
-      const previousCount = seen.size;
-      const today = key(new Date());
-      preservePosition(() => {
-        for (const item of page.items) {
-          if (seen.has(item.id)) continue;
-          seen.add(item.id);
-          prependRecord(item,new Date(item.started_at),today);
-        }
-        cursor = page.next_cursor;
-        if (cursor) cursors.add(cursor);
-        hidden += page.skipped ?? 0;
-        status.textContent = cursor ? (seen.size ? '向上查看更早的记录' : '正在查找更早的记录…')
-          : seen.size ? '已读到最早一条'
-          : selectedTypes.length ? '没有符合所选类别的记录'
-          : hidden ? `${selected ? '这一天上传了' : '已上传'}${page.at_least ? '至少' : ''} ${hidden} 份数据，还没有处理结果`
-          : selected ? '这一天没有记录' : '还没有记录';
-        if (!previousCount && seen.size) showMinute(minutes[0]);
-      });
+      const page = await readPage(side);
+      if (!current()) return;
+      if (!side.cursor) for (const item of page.items) latestIds.add(item.id);
+      if (forward) {
+        // Appending at a temporary bottom must not follow the new page.
+        const target = atEnd() && sought;
+        accept(side,page);
+        if (target) locate(target);
+      } else {
+        preservePosition(() => {
+          accept(side,page);
+          if (!activePart && minutes.length) showMinute(minutes[0]);
+        });
+      }
       syncIndex();
       if (!watch) watch = setInterval(checkLatest,60000);
-      if (cursor) {
-        // Pace duplicate-only pages when records change between requests.
-        nextTimer = setTimeout(() => {
-          if (current !== generation) return;
-          canContinue = true;
-          loadIfNearTop();
-        }, seen.size === previousCount ? 500 : 0);
-      }
     } catch (error) {
-      if (current !== generation) return;
+      if (!current()) return;
       if (error?.code === 'no-bridge') {
         $('refresh').hidden = true;
         status.textContent = '请在 Eupho 中打开记录应用';
-      } else if (denied(error)) {
-        invalidate();
-        status.textContent = '无法访问记录，请检查登录状态与读取权限';
       } else {
         status.textContent = '暂时无法读取记录';
-        $('refresh').hidden = !cursor;
-        $('retry').hidden = false;
+        $('refresh').hidden = !side.cursor;
+        retry.hidden = false;
       }
     } finally {
-      if (current === generation) {
-        loading = false;
-        $('refresh').disabled = false;
-      }
+      side.loading = false;
+      if (current()) $('refresh').disabled = older.loading || newer.loading;
     }
   }
-  $('retry').onclick = load;
+  $('retry').onclick = () => load(older);
+  $('retry-newer').onclick = () => load(newer);
   function invalidate() {
     clear();
     if (panel.open) panel.close();

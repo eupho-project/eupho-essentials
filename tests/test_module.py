@@ -20,7 +20,7 @@ MODULE, = SPEC['modules']
 CALLER = {'module': 'eupho.core.main', 'instance': 'test-core'}
 VIEW = {'service': 'eupho.context', 'revision': 1, 'bindings': [
     {'id': 'other', 'provider': 'other.package.main', 'version': '3.0'},
-    {'id': 'core', 'provider': CALLER['module'], 'version': '3.2'},
+    {'id': 'core', 'provider': CALLER['module'], 'version': '3.3'},
 ]}
 WEB = ['index.html', 'reader.css', 'reader.js']
 
@@ -32,7 +32,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(MODULE['name'], '记录')
         self.assertIs(MODULE['pipe'], True)
         self.assertEqual(MODULE['provides'], {'eupho.app': ['3.0']})
-        self.assertEqual(MODULE['requires'], [{'service': 'eupho.context', 'version': '3.2', 'optional': False}])
+        self.assertEqual(MODULE['requires'], [{'service': 'eupho.context', 'version': '3.3', 'optional': False}])
         self.assertEqual(MODULE['command'], ['./launch'])
         self.assertTrue(os.access(ROOT / 'launch', os.X_OK))
         self.assertCountEqual(package['files'], [
@@ -120,6 +120,7 @@ class ModuleTests(unittest.IsolatedAsyncioTestCase):
         desc = await self.result(2)
         self.assertEqual(desc['exports'], {
             'browse': {'permissions': ['records.read']},
+            'histogram': {'permissions': ['records.read']},
             'record_types': {'permissions': ['records.read']},
         })
         self.assertEqual(desc['requested_permissions'], ['records.read'])
@@ -194,6 +195,20 @@ class ModuleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.result(key), {
                 'status': 200, 'body': {'items': [row], 'next_cursor': None, 'skipped': 0},
             })
+
+    async def test_histogram_invocation(self):
+        bounds = {'start': '2026-12-30T00:00:00Z', 'end': '2026-12-30T00:02:00Z'}
+        self.invoke(14, 'call', call('alice', method='histogram', input=bounds))
+        request = await self.read()
+        params = request['params']
+        self.assertEqual(params['method'], 'record_histogram')
+        self.assertEqual(params['parent_id'], 14)
+        self.assertEqual(params['arguments'], {
+            'user_context': 'grant-alice',
+            'filter': dict(bounds, time_match='starts_in', interval_seconds=60, exclude_type=['base']),
+        })
+        self.send(id=request['id'], result=dict(bounds, interval_seconds=60, total=2, counts=[0, 2]))
+        self.assertEqual(await self.result(14), {'status': 200, 'body': {'total': 2, 'counts': [0, 2]}})
 
     async def test_catalog_uses_current_invocation(self):
         self.invoke(11, 'call', call('alice', method='record_types', input={'cursor': 'after'}))
