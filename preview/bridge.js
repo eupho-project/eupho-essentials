@@ -1,9 +1,15 @@
 // Synthetic, in-memory data only. This file is never included in the app ZIP.
 (() => {
   const mark = document.createElement('small');
-  mark.textContent = '离线预览';
-  mark.style.cssText = 'font-size:.7rem;letter-spacing:0;color:var(--accent)';
-  document.querySelector('h1').append(mark);
+  mark.textContent = '示例数据';
+  const style = document.createElement('style');
+  style.textContent = `
+    footer small { position:absolute; left:50%; transform:translateX(-50%); font-size:.79rem;
+      letter-spacing:.04em; color:var(--muted); }
+    @container (max-width:19.9rem) { footer small { display:none; } }
+  `;
+  document.head.append(style);
+  document.getElementById('refresh').before(mark);
   const processors = [
     ['demo.speech.main', '语音转写', '1.3.0', 'audio', 'speech'],
     ['demo.sound.main', '环境音识别', '0.8.2', 'audio', 'sound_event'],
